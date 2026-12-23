@@ -1,30 +1,30 @@
 // ---------------------------------------------------------------
-//  Quest Case - rollbares Fenster
+//  Quest Case - scrollable window
 //
-//  Der Quest Case hat ein Fach mit 10 x 30 Feldern (Server-Teil).
-//  Das Spiel baut fuer Behaelter ein Fenster in voller Rasterhoehe:
-//  30 Zeilen a 63 px = 1890 px, das passt auf keinen Bildschirm.
+//  The Quest Case has one 10 x 30 grid (server part).
+//  The game builds a container window at full grid height:
+//  30 rows of 63 px = 1890 px, which fits on no screen.
 //
-//  Loesung: Das ECHTE Raster des Spiels bleibt, wie es ist - mit
-//  allen Tetris-Plaetzen, Ziehen & Ablegen, Markierungen und dem
-//  Sortierknopf. Es wird nur in einen Rahmen gehaengt, der lediglich
-//  einen Ausschnitt zeigt (RectMask2D) und den Inhalt beim Rollen
-//  verschiebt. So rollt EFT auch das Lager: dessen Raster liegt
-//  ebenfalls verschoben hinter einer Maske, und GridView rechnet die
-//  Ablegestelle ueber InverseTransformPoint - eine Verschiebung des
-//  Elternteils stoert es also nicht.
+//  Solution: the game's REAL grid stays as it is - with
+//  all Tetris slots, drag & drop, highlights and the
+//  sort button. It is only hung into a frame that merely
+//  shows a section (RectMask2D) and moves the content when
+//  scrolling. EFT scrolls the stash the same way: its grid also
+//  sits shifted behind a mask, and GridView computes the
+//  drop position via InverseTransformPoint - so shifting the
+//  parent does not disturb it.
 //
-//  Bedienung: Mausrad (ganze Zeilen), Rollbalken rechts, und beim
-//  Ziehen eines Gegenstands rollt das Fenster von selbst, wenn man
-//  an den oberen oder unteren Rand faehrt.
+//  Controls: mouse wheel (whole rows), scrollbar on the right, and while
+//  dragging an item the window scrolls by itself when you
+//  move to the top or bottom edge.
 //
-//  Idee (Koffer mit rollbarem Fenster) aus Keymaster von LennoxP90
-//  (MIT). Keymaster ersetzt das Raster durch eigene Zeilen, das geht
-//  nur bei 1x1-Schluesseln - hier bleibt das Spiel-Raster erhalten.
+//  Idea (case with a scrollable window) from Keymaster by LennoxP90
+//  (MIT). Keymaster replaces the grid with its own rows, which only
+//  works for 1x1 keys - here the game's grid is kept.
 //
-//  Sicherheitsnetz: Geht beim Einhaengen etwas schief, wird alles
-//  zurueckgebaut und das normale Spiel-Fenster bleibt stehen. Ganz
-//  abschaltbar im F12-Menue ("5. Quest Case" -> "Fenster rollen").
+//  Safety net: if anything goes wrong while hooking it in, everything is
+//  reverted and the normal game window stays. It can be turned off
+//  completely in the F12 menu ("5. Quest Case" -> "Fenster rollen").
 // ---------------------------------------------------------------
 using System;
 using System.Reflection;
@@ -33,6 +33,11 @@ using EFT.Settings.Game;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.Injection;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Patching;
+using Grid = EFT.InventoryLogic.Grid;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -41,15 +46,10 @@ namespace AufgabenGepaeck
 {
 	internal static class QuestCaseFenster
 	{
-		// Muss zur Kennung im Server-Teil passen (Server/src/QuestCase.cs).
+		// Must match the ID in the server part (Server/src/QuestCase.cs).
 		internal const string KofferId = "61afb620726b3782be0c8801";
 
-		// Private Felder ueber Harmony statt ueber den Publicizer - so
-		// haengt nichts davon ab, ob Mono die Zugriffspruefung auslaesst.
-		private static readonly AccessTools.FieldRef<GridWindow, ContainedGridsView> FensterRaster =
-			AccessTools.FieldRefAccess<GridWindow, ContainedGridsView>("_containedGrids");
-
-		public static void Anmelden(Harmony harmony)
+		public static void Anmelden()
 		{
 			MethodInfo ziel = AccessTools.Method(typeof(GridWindow), "Show", new Type[5]
 			{
@@ -61,10 +61,35 @@ namespace AufgabenGepaeck
 			});
 			if (ziel == null)
 			{
-				throw new MissingMethodException("GridWindow.Show(CompoundItem, ItemContext, ItemController, ItemUiContext, EPriorityWindowMode) gibt es nicht mehr");
+				throw new MissingMethodException("GridWindow.Show(CompoundItem, ItemContext, ItemController, ItemUiContext, EPriorityWindowMode) no longer exists");
 			}
-			harmony.Patch(ziel, null, new HarmonyMethod(typeof(QuestCaseFenster), "NachFensterAuf"));
-			MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest-Case-Fenster bereit.");
+			// Unity calls OnScroll only if the IL2CPP class has the interface; SPT's
+			// injector takes it from the C# declaration. Registering here, before the
+			// patch is on, makes a failure leave the normal game window in place.
+			if (!ClassInjector.IsTypeRegisteredInIl2Cpp<QuestCaseRollbereich>())
+			{
+				ClassInjector.RegisterTypeInIl2Cpp<QuestCaseRollbereich>();
+			}
+			new FensterPatch().Enable();
+			MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest Case window ready.");
+		}
+
+		private class FensterPatch : ModulePatch
+		{
+			protected override MethodBase GetTargetMethod()
+			{
+				return AccessTools.Method(typeof(GridWindow), nameof(GridWindow.Show), new[]
+				{
+					typeof(CompoundItem), typeof(ItemContext), typeof(ItemController),
+					typeof(ItemUiContext), typeof(GameSettingsGroup.EPriorityWindowMode)
+				});
+			}
+
+			[PatchPostfix]
+			private static void Danach(GridWindow __instance, CompoundItem compoundItem)
+			{
+				NachFensterAuf(__instance, compoundItem);
+			}
 		}
 
 		private static void NachFensterAuf(GridWindow __instance, CompoundItem compoundItem)
@@ -75,7 +100,7 @@ namespace AufgabenGepaeck
 				{
 					return;
 				}
-				ContainedGridsView raster = FensterRaster(__instance);
+				ContainedGridsView raster = __instance._containedGrids;
 				if (raster == null)
 				{
 					return;
@@ -84,35 +109,34 @@ namespace AufgabenGepaeck
 			}
 			catch (Exception ex)
 			{
-				MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Quest-Case-Fenster: " + ex.Message + " - normales Fenster bleibt.");
+				MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Quest Case window: " + ex.Message + " - normal window stays.");
 			}
 		}
 	}
 
 	/// <summary>
-	/// Rahmen um das Spiel-Raster: zeigt einen Ausschnitt und verschiebt
-	/// das Raster darin. Liegt an der Stelle, an der vorher das Raster im
-	/// Fenster lag; das Raster selbst haengt darunter.
+	/// Frame around the game's grid: shows a section and shifts
+	/// the grid inside it. Sits where the grid used to sit in the
+	/// window; the grid itself hangs below it.
 	/// </summary>
 	internal sealed class QuestCaseRollbereich : MonoBehaviour, IScrollHandler, IEventSystemHandler
 	{
+		public QuestCaseRollbereich(IntPtr pointer) : base(pointer) { }
+
 		private const float Zelle = 63f;
 
 		private const float BalkenBreite = 10f;
 
 		private const float BalkenAbstand = 2f;
 
-		// Platz, der ueber dem Raster fuer Kopfzeile und Rahmen des Fensters bleibt
+		// Space left above the grid for the window's header and border
 		private const float FensterRand = 160f;
 
-		// Beim Ziehen: so nah am Rand (px) beginnt das Fenster zu rollen ...
+		// While dragging: this close to the edge (px) the window starts to scroll ...
 		private const float KantenBand = 40f;
 
-		// ... und zwar eine Zeile je so viele Sekunden.
+		// ... namely one row per this many seconds.
 		private const float KantenTakt = 0.15f;
-
-		private static readonly AccessTools.FieldRef<ItemUiContext, DragItemContext> GezogenFeld =
-			AccessTools.FieldRefAccess<ItemUiContext, DragItemContext>("_dragItemContext");
 
 		private RectTransform _rahmen;
 
@@ -146,7 +170,8 @@ namespace AufgabenGepaeck
 
 		private Vector2 _zuletztGesetzt = new Vector2(-1f, -1f);
 
-		private readonly Vector3[] _ecken = new Vector3[4];
+		// Il2Cpp array: GetWorldCorners would only fill a copy of a managed Vector3[].
+		private readonly Il2CppStructArray<Vector3> _ecken = new Il2CppStructArray<Vector3>(4);
 
 		public static void Einhaengen(ContainedGridsView raster, CompoundItem koffer)
 		{
@@ -158,10 +183,10 @@ namespace AufgabenGepaeck
 			}
 			if (platz.GetComponent<QuestCaseRollbereich>() != null)
 			{
-				return; // schon eingehaengt
+				return; // already hooked in
 			}
 
-			// Lage des Rasters merken - fuer den Rahmen und fuers Zurueckbauen
+			// Remember the grid's placement - for the frame and for reverting
 			int stelle = inhalt.GetSiblingIndex();
 			Vector2 ankerMin = inhalt.anchorMin;
 			Vector2 ankerMax = inhalt.anchorMax;
@@ -169,7 +194,7 @@ namespace AufgabenGepaeck
 			Vector2 lage = inhalt.anchoredPosition;
 			Vector2 groesse = inhalt.sizeDelta;
 
-			GameObject neu = new GameObject("QuestCaseRollbereich", typeof(RectTransform));
+			GameObject neu = new GameObject("QuestCaseRollbereich", Il2CppType.Of<RectTransform>());
 			try
 			{
 				RectTransform rahmen = (RectTransform)neu.transform;
@@ -180,8 +205,8 @@ namespace AufgabenGepaeck
 				rahmen.pivot = drehpunkt;
 				rahmen.anchoredPosition = lage;
 				rahmen.localScale = Vector3.one;
-				// Maske: zeigt nur den Ausschnitt und laesst Klicks
-				// ausserhalb davon gar nicht erst bis zum Raster durch.
+				// Mask: shows only the section and keeps clicks outside it
+				// from reaching the grid at all.
 				neu.AddComponent<RectMask2D>();
 				LayoutElement layout = neu.AddComponent<LayoutElement>();
 
@@ -196,7 +221,7 @@ namespace AufgabenGepaeck
 			}
 			catch
 			{
-				// Zurueckbauen: Raster wieder an seinen alten Platz
+				// Revert: put the grid back in its old place
 				if (inhalt != null && inhalt.parent != platz)
 				{
 					inhalt.SetParent(platz, false);
@@ -221,8 +246,8 @@ namespace AufgabenGepaeck
 			_layout = layout;
 			_layout.flexibleWidth = 0f;
 			_layout.flexibleHeight = 0f;
-			// Bringt das Raster selbst eine Groessenregel mit, lassen wir
-			// es seine Groesse selbst bestimmen und lesen sie nur ab.
+			// If the grid brings its own sizing rule, we let
+			// it determine its size itself and only read it off.
 			_inhaltHatFitter = inhalt.GetComponent<ContentSizeFitter>() != null;
 			Canvas c = GetComponentInParent<Canvas>();
 			_leinwand = (c != null) ? c.rootCanvas : null;
@@ -235,7 +260,7 @@ namespace AufgabenGepaeck
 		{
 			if (_inhalt == null)
 			{
-				// Fenster wird gerade abgebaut
+				// Window is being torn down
 				UnityEngine.Object.Destroy(base.gameObject);
 				return;
 			}
@@ -244,10 +269,10 @@ namespace AufgabenGepaeck
 			Anwenden();
 		}
 
-		/// <summary>Wie gross ist das Raster wirklich? Drei Quellen, die
-		/// groesste gewinnt: das Layout des Spiels, die tatsaechliche Lage
-		/// der Raster-Ansichten und die Rastergroesse des Koffers selbst
-		/// (die stimmt schon, bevor das Layout gerechnet hat).</summary>
+		/// <summary>How big is the grid really? Three sources, the
+		/// largest wins: the game's layout, the actual position
+		/// of the grid views and the case's own grid size
+		/// (which is already correct before the layout has been computed).</summary>
 		private void Messen()
 		{
 			float b = LayoutUtility.GetPreferredWidth(_inhalt);
@@ -269,7 +294,7 @@ namespace AufgabenGepaeck
 					((RectTransform)ansicht.transform).GetWorldCorners(_ecken);
 					for (int i = 0; i < 4; i++)
 					{
-						// Ursprung des Inhalts = linke obere Ecke (Drehpunkt 0/1)
+						// Origin of the content = top left corner (pivot 0/1)
 						Vector3 p = _inhalt.InverseTransformPoint(_ecken[i]);
 						b = Mathf.Max(b, p.x);
 						h = Mathf.Max(h, 0f - p.y);
@@ -291,7 +316,7 @@ namespace AufgabenGepaeck
 			float max = MainPlugin.QuestCaseZeilen.Value * Zelle;
 			if (_leinwand != null)
 			{
-				// Bildschirmhoehe in den Einheiten des Rahmens
+				// Screen height in the frame's units
 				RectTransform l = (RectTransform)_leinwand.transform;
 				float massstab = (_rahmen.lossyScale.y > 0.0001f) ? (l.lossyScale.y / _rahmen.lossyScale.y) : 1f;
 				float bildschirm = l.rect.height * massstab;
@@ -313,7 +338,7 @@ namespace AufgabenGepaeck
 			Vector2 soll = new Vector2(breite, _sichtH);
 			if (soll != _zuletztGesetzt)
 			{
-				// Nur bei Aenderung anfassen - sonst baut das Layout jedes Bild neu.
+				// Only touch on change - otherwise the layout rebuilds every frame.
 				_zuletztGesetzt = soll;
 				_rahmen.sizeDelta = soll;
 				_layout.minWidth = breite;
@@ -353,7 +378,7 @@ namespace AufgabenGepaeck
 			}
 		}
 
-		/// <summary>Um ganze Zeilen rollen; landet immer auf einer Zeilengrenze.</summary>
+		/// <summary>Scroll by whole rows; always ends on a row boundary.</summary>
 		private void Rollen(int richtung, int zeilen)
 		{
 			float ziel = Mathf.Round(_oben / Zelle) * Zelle + richtung * zeilen * Zelle;
@@ -371,9 +396,9 @@ namespace AufgabenGepaeck
 			Rollen((d > 0f) ? (-1) : 1, MainPlugin.QuestCaseRaste.Value);
 		}
 
-		/// <summary>Zieht man einen Gegenstand an den oberen oder unteren
-		/// Rand, rollt das Fenster nach - sonst kaeme man beim Ablegen nicht
-		/// an die Zeilen ausserhalb des Ausschnitts.</summary>
+		/// <summary>If you drag an item to the top or bottom
+		/// edge, the window scrolls along - otherwise you couldn't reach
+		/// the rows outside the section when dropping.</summary>
 		private void KanteBeimZiehen()
 		{
 			if (Time.unscaledTime < _naechsteKante || Spielraum <= 0f)
@@ -381,7 +406,7 @@ namespace AufgabenGepaeck
 				return;
 			}
 			ItemUiContext ui = ItemUiContext.Instance;
-			if (ui == null || GezogenFeld(ui) == null)
+			if (ui == null || ui._dragItemContext == null)
 			{
 				return;
 			}
@@ -411,13 +436,13 @@ namespace AufgabenGepaeck
 			}
 		}
 
-		/// <summary>Schlichter senkrechter Rollbalken aus Unity-Bausteinen.
-		/// Bewusst selbst gebaut statt aus einem Spiel-Balken kopiert: eine
-		/// Kopie traegt den Zustand ihres Vorbilds mit (ausgeblendet,
-		/// Ereignisse), das hier hat keine Ueberraschungen.</summary>
+		/// <summary>Plain vertical scrollbar made of Unity building blocks.
+		/// Deliberately built by hand instead of copied from a game bar: a
+		/// copy carries over the state of its original (hidden,
+		/// events), this one has no surprises.</summary>
 		private Scrollbar BalkenBauen()
 		{
-			GameObject balken = new GameObject("Rollbalken", typeof(RectTransform));
+			GameObject balken = new GameObject("Rollbalken", Il2CppType.Of<RectTransform>());
 			_balkenRt = (RectTransform)balken.transform;
 			_balkenRt.SetParent(_rahmen, false);
 			_balkenRt.anchorMin = new Vector2(0f, 1f);
@@ -426,7 +451,7 @@ namespace AufgabenGepaeck
 			Image grund = balken.AddComponent<Image>();
 			grund.color = new Color(1f, 1f, 1f, 0.06f);
 
-			GameObject bahn = new GameObject("Bahn", typeof(RectTransform));
+			GameObject bahn = new GameObject("Bahn", Il2CppType.Of<RectTransform>());
 			RectTransform bahnRt = (RectTransform)bahn.transform;
 			bahnRt.SetParent(_balkenRt, false);
 			bahnRt.anchorMin = Vector2.zero;
@@ -434,7 +459,7 @@ namespace AufgabenGepaeck
 			bahnRt.offsetMin = Vector2.zero;
 			bahnRt.offsetMax = Vector2.zero;
 
-			GameObject griff = new GameObject("Griff", typeof(RectTransform));
+			GameObject griff = new GameObject("Griff", Il2CppType.Of<RectTransform>());
 			RectTransform griffRt = (RectTransform)griff.transform;
 			griffRt.SetParent(bahnRt, false);
 			griffRt.offsetMin = Vector2.zero;
@@ -447,10 +472,11 @@ namespace AufgabenGepaeck
 			sb.targetGraphic = griffBild;
 			sb.direction = Scrollbar.Direction.TopToBottom;
 			sb.numberOfSteps = 0;
-			Navigation keine = default(Navigation);
+			// Navigation is a wrapper object here, "default" would be null.
+			Navigation keine = sb.navigation;
 			keine.mode = Navigation.Mode.None;
 			sb.navigation = keine;
-			sb.onValueChanged.AddListener(BalkenBewegt);
+			sb.onValueChanged.AddListener((UnityEngine.Events.UnityAction<float>)(Action<float>)BalkenBewegt);
 			balken.SetActive(false);
 			return sb;
 		}

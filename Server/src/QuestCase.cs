@@ -1,30 +1,30 @@
 // ---------------------------------------------------------------
-//  Quest Case - Server-Teil des Aufgaben-Gepaecks
+//  Quest Case - server part of Aufgaben-Gepaeck
 //
-//  Ein neuer Behaelter: 2x2 gross, passt in jeden
-//  Sicherheitsbehaelter und hat innen ein Fach mit (Standard)
-//  10 x 30 = 300 Feldern. Das Aufgaben-Gepaeck-Plugin packt die
-//  Aufgaben-Gegenstaende zuerst hier hinein, und das Fenster im
-//  Spiel rollt, weil 30 Zeilen nicht auf den Bildschirm passen.
+//  A new container: 2x2 in size, fits into every
+//  secure container and has one grid inside of (by default)
+//  10 x 30 = 300 cells. The Aufgaben-Gepaeck plugin packs the
+//  quest items in here first, and the window in
+//  game scrolls, because 30 rows don't fit on the screen.
 //
-//  Die Idee (Koffer im Sicherheitsbehaelter, rollbares Fenster)
-//  stammt aus Keymaster von LennoxP90 (MIT) - der Code hier ist
-//  eigenstaendig geschrieben.
+//  The idea (case in the secure container, scrollable window)
+//  comes from Keymaster by LennoxP90 (MIT) - the code here is
+//  written independently.
 //
-//  Wie das geht:
-//  1. Beim Start wird der Munitionskoffer (2x2, eigenes Modell)
-//     geklont. Das Fach wird ersetzt: nimmt alles AUSSER Dingen,
-//     die selbst Faecher haben (Rucksaecke, Westen, Koffer,
-//     Sicherheitsbehaelter ...) - keine Behaelter im Behaelter.
-//  2. Die neue Kennung wird in die Filter ALLER
-//     Sicherheitsbehaelter eingetragen - beim Start und noch einmal
-//     bei der ersten Client-Anfrage, damit auch Behaelter anderer
-//     Mods (und Filter, die SVM & Co. spaeter umschreiben) erfasst
-//     werden.
-//  3. Die Therapeutin verkauft ihn (Stufe/Preis in questcase.json).
+//  How it works:
+//  1. At startup the ammunition case (2x2, own model) is
+//     cloned. The grid is replaced: takes everything EXCEPT things
+//     that have grids themselves (backpacks, vests, cases,
+//     secure containers ...) - no containers inside the container.
+//  2. The new ID is entered into the filters of ALL
+//     secure containers - at startup and once more
+//     on the first client request, so that containers from other
+//     mods (and filters that SVM & co. rewrite later) are
+//     covered too.
+//  3. Therapist sells it (level/price in questcase.json).
 //
-//  Die Datenbank im Spielordner bleibt unangetastet - alles
-//  passiert zur Laufzeit im Speicher.
+//  The database in the game folder stays untouched - everything
+//  happens at runtime in memory.
 // ---------------------------------------------------------------
 using System.Reflection;
 using System.Text.Json;
@@ -50,8 +50,8 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Aufgaben-Gepaeck (Quest Case)";
     public string Author { get; init; } = "Kaan";
     public List<string>? Contributors { get; init; } = new();
-    public SemanticVersioning.Version Version { get; init; } = new(1, 3, 0);
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1");
+    public SemanticVersioning.Version Version { get; init; } = new(2, 0, 0);
+    public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0");
     public bool HasPrepatcher { get; init; } = false;
     public List<string>? Incompatibilities { get; init; } = new();
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; } = new();
@@ -59,7 +59,7 @@ public record ModMetadata : IModMetadata
     public string License { get; init; } = "MIT";
 }
 
-/// <summary>Einstellungen aus questcase.json neben der DLL.</summary>
+/// <summary>Settings from questcase.json next to the DLL.</summary>
 public sealed class Einstellungen
 {
     public int Breite { get; set; } = 10;
@@ -72,14 +72,14 @@ public sealed class Einstellungen
 
 public static class Koffer
 {
-    // Feste Kennungen - duerfen sich NIE aendern, sonst verschwinden
-    // gekaufte Koffer (samt Inhalt) aus dem Profil. Der Client
-    // (AufgabenGepaeck.dll) kennt dieselbe Kennung.
+    // Fixed IDs - must NEVER change, otherwise bought cases
+    // (including contents) disappear from the profile. The client
+    // (AufgabenGepaeck.dll) knows the same ID.
     public const string KofferId = "61afb620726b3782be0c8801";
     public const string AngebotId = "61afb620726b3782be0c8802";
     public const string FachId = "61afb620726b3782be0c8803";
 
-    // Spender: Munitionskoffer - von Haus aus 2x2, eigenes 3D-Modell.
+    // Donor: ammunition case - 2x2 out of the box, own 3D model.
     public const string Spender = "5aafbde786f774389d0cbc0f";
 
     public const string Therapeutin = "54cb57776803fa99248b456e";
@@ -87,19 +87,19 @@ public static class Koffer
     public const string HandbuchBehaelter = "5b5f6fa186f77409407a7eb7";
     public const string FachVorlage = "55d329c24bdc2d892f8b4567";
 
-    // Vorlagen-Klassen (Elternknoten)
+    // Template classes (parent nodes)
     public const string Wurzel = "54009119af1c881c07000029";          // Item
     public const string Sicherheitsbehaelter = "5448bf274bdc2dfc2f8b456a"; // MobContainer
-    public const string EinfacherBehaelter = "5795f317245977243854e041";   // SimpleContainer (Koffer, Etuis)
+    public const string EinfacherBehaelter = "5795f317245977243854e041";   // SimpleContainer (cases, pouches)
 
-    /// <summary>Klassen, deren Mitglieder Faecher haben. Sie stehen als
-    /// ganze Klasse im Ausschlussfilter - so greift der Ausschluss auch
-    /// fuer Behaelter, die ein Mod erst nach uns anlegt.</summary>
+    /// <summary>Classes whose members have grids. They are listed as a
+    /// whole class in the exclusion filter - so the exclusion also
+    /// applies to containers a mod only creates after us.</summary>
     public static readonly string[] BehaelterKlassen =
     {
         "5448e53e4bdc2d60728b4567", // Backpack
-        "5448e5284bdc2dcb718b4567", // Vest (auch Plattentraeger mit Taschen)
-        EinfacherBehaelter,         // SimpleContainer - auch der Quest Case selbst
+        "5448e5284bdc2dcb718b4567", // Vest (including plate carriers with pouches)
+        EinfacherBehaelter,         // SimpleContainer - also the Quest Case itself
         Sicherheitsbehaelter,       // MobContainer
         "5671435f4bdc2d96058b4569", // LockableContainer
         "566abbb64bdc2d144c8b457d", // Stash
@@ -126,7 +126,7 @@ public static class Koffer
         Einstellungen cfg;
         if (!File.Exists(pfad))
         {
-            quelle = "Standardwerte (keine questcase.json)";
+            quelle = "defaults (no questcase.json)";
             cfg = new Einstellungen();
         }
         else
@@ -139,11 +139,11 @@ public static class Koffer
             }
             catch (Exception ex)
             {
-                quelle = "questcase.json unlesbar (" + ex.Message + ") - Standardwerte";
+                quelle = "questcase.json unreadable (" + ex.Message + ") - defaults";
                 cfg = new Einstellungen();
             }
         }
-        // Unsinnige Werte abfangen statt einen kaputten Koffer zu bauen.
+        // Catch nonsensical values instead of building a broken case.
         cfg.Breite = Math.Clamp(cfg.Breite, 1, 20);
         cfg.Hoehe = Math.Clamp(cfg.Hoehe, 1, 100);
         cfg.Stufe = Math.Clamp(cfg.Stufe, 1, 4);
@@ -151,12 +151,12 @@ public static class Koffer
         return cfg;
     }
 
-    /// <summary>Alle Klassen ueber einer Vorlage, die Vorlage selbst zuerst.</summary>
+    /// <summary>All classes above a template, the template itself first.</summary>
     public static List<MongoId> Kette(TemplateTable vorlagen, MongoId id)
     {
         var kette = new List<MongoId>();
         var aktuell = id;
-        // Schutz gegen kaputte Mod-Vorlagen, die auf sich selbst zeigen
+        // Protection against broken mod templates that point to themselves
         for (int i = 0; i < 32 && vorlagen.Items.TryGetValue(aktuell, out var v); i++)
         {
             kette.Add(aktuell);
@@ -170,14 +170,14 @@ public static class Koffer
     {
         var sb = new MongoId(Sicherheitsbehaelter);
         var kette = Kette(vorlagen, id);
-        // Die Klasse selbst ist kein Behaelter, nur ihre Mitglieder
+        // The class itself is not a container, only its members
         return kette.Count > 1 && kette.Skip(1).Contains(sb);
     }
 
-    /// <summary>Traegt den Koffer in die Fachfilter aller
-    /// Sicherheitsbehaelter ein. Gibt zurueck, wie viele Filter neu
-    /// dazukamen, und sammelt Behaelter, bei denen ein Ausschluss die
-    /// ganze Koffer-Klasse sperrt (das loesen wir bewusst nicht auf).</summary>
+    /// <summary>Enters the case into the grid filters of all
+    /// secure containers. Returns how many filters were newly
+    /// added, and collects containers where an exclusion blocks the
+    /// whole case class (we deliberately don't resolve that).</summary>
     public static (int neu, List<string> gesperrt) InSicherheitsbehaelterEintragen(TemplateTable vorlagen)
     {
         var koffer = new MongoId(KofferId);
@@ -195,17 +195,17 @@ public static class Koffer
                 if (fach.Properties?.Filters is null) continue;
                 foreach (var filter in fach.Properties.Filters)
                 {
-                    // Eigene Kennung aus einem Ausschluss nehmen (nur genau
-                    // diese - eine ganze Klasse freizugeben, wuerde auch
-                    // fremde Koffer durchlassen).
+                    // Remove our own ID from an exclusion (only exactly
+                    // this one - releasing a whole class would also let
+                    // foreign cases through).
                     if (filter.ExcludedFilter is not null && filter.ExcludedFilter.Remove(koffer))
                         neu++;
                     if (filter.ExcludedFilter is not null && kette.Skip(1).Any(filter.ExcludedFilter.Contains))
                         gesperrt.Add($"{vorlage.Name} ({id})");
 
-                    // Leerer Filter = keine Einschraenkung, nichts zu tun.
+                    // Empty filter = no restriction, nothing to do.
                     if (filter.Filter is null || filter.Filter.Count == 0) continue;
-                    // Schon erlaubt (direkt oder ueber eine Klasse, z. B. "Item")?
+                    // Already allowed (directly or through a class, e.g. "Item")?
                     if (kette.Any(filter.Filter.Contains)) continue;
                     if (filter.Filter.Add(koffer)) neu++;
                 }
@@ -214,10 +214,10 @@ public static class Koffer
         return (neu, gesperrt);
     }
 
-    /// <summary>Haelt den Ausschlussfilter des Koffers aktuell: jede
-    /// Vorlage mit eigenen Faechern, die nicht schon ueber ihre Klasse
-    /// ausgeschlossen ist, kommt einzeln dazu (Mod-Behaelter mit
-    /// ungewoehnlicher Klasse).</summary>
+    /// <summary>Keeps the case's exclusion filter up to date: every
+    /// template with its own grids that isn't already excluded
+    /// through its class is added individually (mod containers with
+    /// an unusual class).</summary>
     public static int AusschlussNachziehen(TemplateTable vorlagen)
     {
         if (!vorlagen.Items.TryGetValue(new MongoId(KofferId), out var koffer))
@@ -255,9 +255,9 @@ public static class Koffer
             {
                 new GridFilter
                 {
-                    // Alles erlaubt ...
+                    // Everything allowed ...
                     Filter = new HashSet<MongoId> { new(Wurzel) },
-                    // ... ausser Dingen mit eigenen Faechern
+                    // ... except things with their own grids
                     ExcludedFilter = BehaelterKlassen.Select(k => new MongoId(k)).ToHashSet()
                 }
             }
@@ -265,9 +265,9 @@ public static class Koffer
     };
 }
 
-/// <summary>Beim Serverstart: Koffer anlegen, Haendlerangebot, Filter.
-/// Laeuft vor der Haendlerregistrierung und weit vor dem Laden der
-/// Profile (danach nimmt CustomItemService keine neuen Vorlagen mehr).</summary>
+/// <summary>At server start: create the case, trader offer, filters.
+/// Runs before trader registration and long before the profiles
+/// are loaded (after that CustomItemService takes no new templates).</summary>
 [Injectable(TypePriority = OnLoadOrder.GameCallbacks + 1)]
 public class BeimStart(
     ISptLogger<BeimStart> logger,
@@ -306,14 +306,14 @@ public class BeimStart(
                 AddToHandbook = true,
                 HandbookParentId = Koffer.HandbuchBehaelter,
                 HandbookPriceRoubles = cfg.Preis,
-                // false = nicht in die Flohmarkt-Preisliste, dafuer auf die
-                // globale Beute-Sperrliste: der Koffer taucht nicht als Beute
-                // oder bei Bots auf, nur beim Haendler.
+                // false = not in the flea market price list, but on the
+                // global loot blacklist: the case doesn't show up as loot
+                // or on bots, only at the trader.
                 AddToFleaPriceDb = false,
                 AddToWeaponShelf = false,
                 Locales = new Dictionary<string, LocaleDetails>
                 {
-                    // "en" zuerst: Sprachen ohne eigenen Eintrag bekommen den ersten.
+                    // "en" first: languages without their own entry get the first one.
                     ["en"] = new LocaleDetails
                     {
                         Name = name,
@@ -337,21 +337,21 @@ public class BeimStart(
 
             if (!ergebnis.Success)
             {
-                logger.Error("[Quest Case] Nicht angelegt: "
+                logger.Error("[Quest Case] Not created: "
                              + string.Join("; ", ergebnis.Errors ?? new List<string>()));
                 return Task.CompletedTask;
             }
 
-            var angebot = cfg.BeimHaendler ? Anbieten(cfg) : "kein Haendler";
+            var angebot = cfg.BeimHaendler ? Anbieten(cfg) : "no trader";
             var einzeln = Koffer.AusschlussNachziehen(vorlagen);
             var (neu, gesperrt) = Koffer.InSicherheitsbehaelterEintragen(vorlagen);
 
-            logger.Success($"[Quest Case] Angelegt ({Koffer.KofferId}), Fach {cfg.Breite}x{cfg.Hoehe}. "
-                           + $"In {neu} Sicherheitsbehaelter-Filter eingetragen, "
-                           + $"{einzeln} Einzel-Behaelter ausgeschlossen. Angebot: {angebot}. Quelle: {quelle}");
+            logger.Success($"[Quest Case] Created ({Koffer.KofferId}), grid {cfg.Breite}x{cfg.Hoehe}. "
+                           + $"Added to {neu} secure container filters, "
+                           + $"{einzeln} individual containers excluded. Offer: {angebot}. Source: {quelle}");
             if (gesperrt.Count > 0)
-                logger.Warning("[Quest Case] Diese Sicherheitsbehaelter sperren alle Koffer per Ausschluss "
-                               + "und nehmen ihn darum nicht: " + string.Join(", ", gesperrt.Distinct()));
+                logger.Warning("[Quest Case] These secure containers block all cases by exclusion "
+                               + "and therefore do not accept it: " + string.Join(", ", gesperrt.Distinct()));
         }
         catch (Exception ex)
         {
@@ -365,7 +365,7 @@ public class BeimStart(
     {
         var trader = haendler.GetTrader(new MongoId(cfg.Haendler));
         if (trader?.Assort is null)
-            return $"Haendler {cfg.Haendler} nicht gefunden";
+            return $"Trader {cfg.Haendler} not found";
 
         var angebotId = new MongoId(Koffer.AngebotId);
         trader.Assort.Items.Add(new Item
@@ -382,13 +382,13 @@ public class BeimStart(
         };
         trader.Assort.LoyalLevelItems[angebotId] = cfg.Stufe;
 
-        return $"{trader.Base?.Nickname ?? cfg.Haendler} Stufe {cfg.Stufe}, {cfg.Preis:N0} Rubel";
+        return $"{trader.Base?.Nickname ?? cfg.Haendler} level {cfg.Stufe}, {cfg.Preis:N0} roubles";
     }
 }
 
-/// <summary>Einmalig bei der ersten Client-Anfrage: Sicherheitsbehaelter
-/// und Behaelter nachziehen, die andere Mods erst nach uns eingehaengt
-/// oder umgeschrieben haben. Beantwortet selbst nie eine Anfrage.</summary>
+/// <summary>Once on the first client request: catch up on secure
+/// containers and containers that other mods only added or
+/// rewrote after us. Never answers a request itself.</summary>
 [Injectable(InjectionType.Singleton)]
 public class Nachziehen(
     ISptLogger<Nachziehen> logger,
@@ -407,20 +407,20 @@ public class Nachziehen(
                     var einzeln = Koffer.AusschlussNachziehen(vorlagen);
                     var (neu, gesperrt) = Koffer.InSicherheitsbehaelterEintragen(vorlagen);
                     if (neu + einzeln > 0)
-                        logger.Success($"[Quest Case] Nachgezogen: {neu} weitere Sicherheitsbehaelter-Filter, "
-                                       + $"{einzeln} weitere Behaelter ausgeschlossen (spaeter geladene Mods).");
+                        logger.Success($"[Quest Case] Caught up: {neu} more secure container filters, "
+                                       + $"{einzeln} more containers excluded (mods loaded later).");
                     if (gesperrt.Count > 0)
-                        logger.Warning("[Quest Case] Sperren alle Koffer per Ausschluss: "
+                        logger.Warning("[Quest Case] Block all cases by exclusion: "
                                        + string.Join(", ", gesperrt.Distinct()));
                 }
             }
             catch (Exception ex)
             {
-                logger.Error("[Quest Case] Nachziehen fehlgeschlagen: " + ex.Message);
+                logger.Error("[Quest Case] Catch-up failed: " + ex.Message);
             }
         }
 
-        return false;   // immer: dieser Mod beantwortet keine Anfragen
+        return false;   // always: this mod answers no requests
     }
 
     public Task HandleAsync(MongoId sessionId, HttpContext context,

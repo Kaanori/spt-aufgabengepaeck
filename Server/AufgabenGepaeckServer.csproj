@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Server-Teil des Aufgaben-Gepaecks: legt beim Serverstart den
-       Quest Case an (eigener Behaelter fuer den Sicherheitsbehaelter). -->
+  <!-- Server part of AufgabenGepaeck: creates the Quest Case at server start
+       (a container of its own for the secure container). -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>AufgabenGepaeckServer</AssemblyName>
@@ -11,18 +11,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Version>1.3.0</Version>
+    <Version>2.0.0</Version>
     <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
-    <GameDir Condition="'$(GameDir)' == ''">/mnt/nvmegames/Games/SPT-416</GameDir>
-    <ServerDir Condition="'$(ServerDir)' == ''">$(GameDir)/SPT_Runtime</ServerDir>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
   </ItemGroup>
 
-  <!-- HttpContext (fuer das Nachziehen bei der ersten Client-Anfrage)
-       kommt aus ASP.NET Core, das der Server mitbringt. -->
+  <!-- HttpContext (used on the first client request) comes from ASP.NET Core, which the server ships with. -->
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
@@ -34,15 +31,13 @@
     <Reference Include="SemanticVersioning"><HintPath>$(ServerDir)/SemanticVersioning.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
-  <!-- Nur mit -p:Installieren=true kopieren, sonst ueberschreibt schon ein
-       Probebau die eingebaute Fassung. questcase.json nur, wenn dort noch
-       keine liegt - sonst waeren die Einstellungen nach jedem Bau weg. -->
-  <Target Name="InsSpiel" AfterTargets="Build" Condition="'$(Installieren)' == 'true'">
+  <!-- Copied only with -p:Install=true. questcase.json only if there is none yet, so settings survive a build. -->
+  <Target Name="InstallToGame" AfterTargets="Build" Condition="'$(Install)' == 'true'">
     <MakeDir Directories="$(ServerDir)/user/mods/AufgabenGepaeck" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ServerDir)/user/mods/AufgabenGepaeck" />
     <Copy SourceFiles="questcase.json" DestinationFolder="$(ServerDir)/user/mods/AufgabenGepaeck"
           Condition="!Exists('$(ServerDir)/user/mods/AufgabenGepaeck/questcase.json')" />
-    <Message Importance="high" Text="-> user/mods/AufgabenGepaeck/ (Server neu starten)" />
+    <Message Importance="high" Text="-> user/mods/AufgabenGepaeck/ (restart the server)" />
   </Target>
 
 </Project>

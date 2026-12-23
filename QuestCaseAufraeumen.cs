@@ -1,25 +1,25 @@
 // ---------------------------------------------------------------
-//  Quest Case nach dem Raid aufraeumen
+//  Tidy up the Quest Case after the raid
 //
-//  Zurueck im Menue nach einem echten Raid (nicht Versteck, nicht
-//  Transit) wird der Inhalt des Quest Case durchgesehen:
+//  Back in the menu after a real raid (not hideout, not
+//  transit), the contents of the Quest Case are gone through:
 //
-//   - Aufgaben-Gegenstaende des Spiels (Quest-Markierung) bleiben,
-//     ebenso angepinnte/gesperrte Gegenstaende.
-//   - Was laufende Aufgaben noch verlangen (Abgeben, Ablegen, Marker -
-//     auf jeder Karte, nur der noch offene Rest), bleibt in genau
-//     dieser Menge. Ueberzaehlige Stuecke eines Stapels werden
-//     abgeteilt. "Nur im Raid gefunden" zaehlt nur gefundene Stuecke.
-//   - Schluessel gehoeren nicht in den Quest Case: sie kommen in den
-//     KM Case (Keymaster), wenn er im Sicherheitsbehaelter liegt und
-//     Platz hat, sonst ins Versteck.
-//   - Alles andere kommt ins Versteck.
+//   - The game's quest items (quest marker) stay,
+//     as do pinned/locked items.
+//   - Whatever active quests still require (hand over, leave, markers -
+//     on every map, only the open remainder) stays in exactly
+//     that quantity. Surplus pieces of a stack are split
+//     off. "Found in raid only" counts only found pieces.
+//   - Keys don't belong in the Quest Case: they go into the
+//     KM Case (Keymaster) if it is in the secure container and
+//     has room, otherwise into the stash.
+//   - Everything else goes into the stash.
 //
-//  Ausloeser wie bei Keymaster und EinsatzortAufgaben:
-//  TarkovApplication.OnGameEnd merkt sich den Raid,
-//  ComebackToMainMenu raeumt danach auf. Die Plaetze sucht das Spiel
-//  (TryFindLocationForItem), die Vorgaenge baut ItemManipulator und
-//  fuehrt TryRunNetworkTransaction aus - wie jedes Ziehen per Hand.
+//  Trigger as in Keymaster and EinsatzortAufgaben:
+//  TarkovApplication.OnGameEnd remembers the raid,
+//  ComebackToMainMenu then tidies up. The game finds the slots
+//  (TryFindLocationForItem), ItemManipulator builds the operations and
+//  TryRunNetworkTransaction executes them - like any manual drag.
 // ---------------------------------------------------------------
 using System;
 using System.Collections.Generic;
@@ -31,6 +31,8 @@ using EFT;
 using EFT.Communications;
 using EFT.InventoryLogic;
 using HarmonyLib;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 
 namespace AufgabenGepaeck
 {
@@ -38,48 +40,74 @@ namespace AufgabenGepaeck
 	{
 		private static string _endeAuf;
 
-		public static void Anmelden(Harmony harmony)
+		public static void Anmelden()
 		{
-			MethodInfo ende = AccessTools.Method(typeof(TarkovApplication), nameof(TarkovApplication.OnGameEnd));
-			MethodInfo menue = AccessTools.Method(typeof(TarkovApplication), nameof(TarkovApplication.ComebackToMainMenu));
-			if (ende == null || menue == null)
-			{
-				throw new MissingMethodException("TarkovApplication.OnGameEnd/ComebackToMainMenu gibt es nicht mehr");
-			}
-			harmony.Patch(ende, new HarmonyMethod(typeof(Aufraeumer), nameof(VorRaidende)));
-			harmony.Patch(menue, null, new HarmonyMethod(typeof(Aufraeumer), nameof(NachMenue)));
+			// SPT 5.0 has two OnGameEnd overloads; the patch targets the one with
+			// the profile id, which is the method 4.1 had. Enable() throws if a
+			// target is gone.
+			new RaidendePatch().Enable();
+			new MenuePatch().Enable();
 		}
 
-		private static void VorRaidende(TarkovApplication __instance, JsonType.LocationSettings.Location location)
+		private class RaidendePatch : ModulePatch
+		{
+			protected override MethodBase GetTargetMethod()
+			{
+				return AccessTools.Method(typeof(TarkovApplication), nameof(TarkovApplication.OnGameEnd), new[]
+					{
+						typeof(string), typeof(Profile), typeof(JsonType.LocationSettings.Location),
+						typeof(Result<ExitStatus, Il2CppSystem.TimeSpan, EFT.Utilities.ClientMetrics>), typeof(bool)
+					});
+			}
+
+			[PatchPrefix]
+			private static void Vorher(TarkovApplication __instance, JsonType.LocationSettings.Location location)
+			{
+				try
+				{
+					string id = location?.Id;
+					bool transit = __instance.TransitionStatus?.InTransition ?? false;
+					_endeAuf = (string.IsNullOrEmpty(id) || id == "hideout" || transit) ? null : id;
+				}
+				catch (Exception ex)
+				{
+					_endeAuf = null;
+					MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Raid end: " + ex.Message);
+				}
+			}
+		}
+
+		private class MenuePatch : ModulePatch
+		{
+			protected override MethodBase GetTargetMethod()
+			{
+				return AccessTools.Method(typeof(TarkovApplication), nameof(TarkovApplication.ComebackToMainMenu));
+			}
+
+			[PatchPostfix]
+			private static void Danach(Il2CppSystem.Threading.Tasks.Task __result)
+			{
+				string ende = _endeAuf;
+				_endeAuf = null;
+				if (ende == null || __result == null || !MainPlugin.QuestCaseAufraeumen.Value)
+				{
+					return;
+				}
+				_ = NachDemMenue(__result.AsManaged(), ende);
+			}
+		}
+
+		private static async Task NachDemMenue(Task menue, string ende)
 		{
 			try
 			{
-				string id = location?.Id;
-				bool transit = __instance.transitionStatus.InTransition;
-				_endeAuf = (string.IsNullOrEmpty(id) || id == "hideout" || transit) ? null : id;
+				await menue;
 			}
-			catch (Exception ex)
+			catch
 			{
-				_endeAuf = null;
-				MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Raidende: " + ex.Message);
+				return; // Menu not reached cleanly - don't touch anything
 			}
-		}
-
-		private static void NachMenue(Task __result)
-		{
-			string ende = _endeAuf;
-			_endeAuf = null;
-			if (ende == null || __result == null || !MainPlugin.QuestCaseAufraeumen.Value)
-			{
-				return;
-			}
-			__result.ContinueWith(t =>
-			{
-				if (!t.IsFaulted && !t.IsCanceled)
-				{
-					_ = Aufraeumen(ende);
-				}
-			}, TaskScheduler.FromCurrentSynchronizationContext());
+			await Aufraeumen(ende);
 		}
 
 		private static async Task Aufraeumen(string ende)
@@ -90,8 +118,8 @@ namespace AufgabenGepaeck
 				{
 					return;
 				}
-				// Gleich nach dem Raid hat das Menue-Inventar noch kein Lager
-				// (wie bei Keymaster: bis zu 10 s warten).
+				// Right after the raid the menu inventory has no stash yet
+				// (as with Keymaster: wait up to 10 s).
 				InventoryController steuerung = app._menuOperation?.InventoryController;
 				for (int i = 0; i < 50 && steuerung?.Inventory?.Stash == null; i++)
 				{
@@ -100,7 +128,7 @@ namespace AufgabenGepaeck
 				}
 				if (steuerung?.Inventory?.Stash == null)
 				{
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen: kein Versteck im Menue - nichts geraeumt.");
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up: no stash in the menu - nothing moved.");
 					return;
 				}
 				CompoundItem koffer = Einpacker.QuestCaseSuchen(steuerung.Inventory.Equipment);
@@ -108,17 +136,17 @@ namespace AufgabenGepaeck
 				{
 					return;
 				}
-				// Ohne Aufgabenliste wissen wir nicht, was gebraucht wird - dann
-				// lieber gar nichts anfassen.
+				// Without a quest list we don't know what is needed - better
+				// not to touch anything then.
 				if (!Aufgabendaten.Laden(BepInEx.Paths.GameRootPath, MainPlugin.DatenbankPfad.Value))
 				{
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen uebersprungen: " + Aufgabendaten.Meldung);
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up skipped: " + Aufgabendaten.Meldung);
 					return;
 				}
 				Profile profil = app.Session?.Profile;
 				if (profil?.QuestsData == null)
 				{
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen uebersprungen: kein Profil mit Aufgaben.");
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up skipped: no profile with quests.");
 					return;
 				}
 				Bericht b = await Raeumen(steuerung, koffer, Aufgabendaten.OffeneAnforderungen(profil));
@@ -127,7 +155,7 @@ namespace AufgabenGepaeck
 					return;
 				}
 				string zeile = b.Text();
-				MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest Case nach " + ende + ": " + zeile);
+				MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest Case after " + ende + ": " + zeile);
 				if (MainPlugin.MeldungAnzeigen.Value)
 				{
 					if (b.KeinPlatz > 0)
@@ -139,15 +167,15 @@ namespace AufgabenGepaeck
 						NotificationManager.DisplayMessageNotification("Quest Case: " + zeile, ENotificationDurationType.Long, ENotificationIconType.Default, null);
 					}
 				}
-				var gesendet = await app.Session.FlushOperationQueue();
+				var gesendet = await app.Session.FlushOperationQueue().AsManaged();
 				if (!gesendet.Succeed)
 				{
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen: der Server hat nicht bestaetigt: " + gesendet.Error);
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up: the server did not confirm: " + gesendet.Error);
 				}
 			}
 			catch (Exception ex)
 			{
-				MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Aufraeumen fehlgeschlagen: " + ex);
+				MainPlugin.Log.LogError("[Aufgaben-Gepaeck] Clean-up failed: " + ex);
 			}
 		}
 
@@ -165,22 +193,22 @@ namespace AufgabenGepaeck
 
 			public string Text()
 			{
-				string t = InsVersteck + " Gegenstände ins Versteck geräumt, " + Behalten + " behalten";
+				string t = InsVersteck + " items moved to stash, " + Behalten + " kept";
 				if (InDenKmCase > 0)
 				{
-					t += ", " + InDenKmCase + " Schlüssel in den KM Case";
+					t += ", " + InDenKmCase + " keys into the KM Case";
 				}
 				if (KeinPlatz > 0)
 				{
-					t += ", " + KeinPlatz + " blieben (kein Platz im Versteck)";
+					t += ", " + KeinPlatz + " stayed (no room in stash)";
 				}
 				return t + ".";
 			}
 		}
 
-		/// <summary>Wie viele Stuecke dieses Gegenstands die offenen
-		/// Anforderungen noch brauchen; zieht sie dabei von den
-		/// Anforderungen ab (jedes Stueck deckt nur eine).</summary>
+		/// <summary>How many pieces of this item the open
+		/// requirements still need; subtracts them from the
+		/// requirements in the process (each piece covers only one).</summary>
 		private static int Gebraucht(Item gegenstand, List<Anforderung> offen)
 		{
 			int stueck = Math.Max(1, gegenstand.StackObjectsCount);
@@ -209,20 +237,20 @@ namespace AufgabenGepaeck
 			Bericht b = new Bericht();
 			Inventory inv = steuerung.Inventory;
 			CompoundItem km = Einpacker.ImSicherheitsbehaelterSuchen(inv.Equipment, Einpacker.KmCaseId);
-			// "Nur gefunden"-Anforderungen zuerst bedienen, und dafuer die
-			// nicht gefundenen Stuecke zuerst verteilen: die koennen nur
-			// Anforderungen ohne diese Bedingung decken.
+			// Serve "found only" requirements first, and for that hand out the
+			// pieces not found in raid first: those can only cover
+			// requirements without this condition.
 			offen = offen.OrderByDescending(a => a.NurGefunden).ToList();
-			// Feste Liste ziehen, bevor verschoben wird - sonst aendert sich
-			// die Sammlung waehrend der Aufzaehlung.
-			List<Item> inhalt = koffer.Grids.Where(g => g != null).SelectMany(g => g.Items).Where(i => i != null)
+			// Take a fixed list before moving anything - otherwise the
+			// collection changes while being enumerated.
+			List<Item> inhalt = koffer.Grids.Where(g => g != null).SelectMany(g => g.Items.ToManagedList()).Where(i => i != null)
 				.OrderBy(i => i.MarkedAsSpawnedInSession).ToList();
 			foreach (Item it in inhalt)
 			{
-				// Zwischen zwei Vorgaengen laufen andere Helfer (EinsatzortAufgaben
-				// legt seine Sachen zurueck, Keymaster seine Schluessel): was
-				// nicht mehr im Quest Case liegt, fassen wir nicht an.
-				if ((object)it.Parent?.Container?.ParentItem != (object)koffer)
+				// Other helpers run between two operations (EinsatzortAufgaben
+				// puts its items back, Keymaster its keys): whatever
+				// is no longer in the Quest Case, we leave alone.
+				if (it.Parent?.Container?.ParentItem != koffer)
 				{
 					continue;
 				}
@@ -236,10 +264,10 @@ namespace AufgabenGepaeck
 				int behalten = Gebraucht(it, offen);
 				if (schluessel && km != null)
 				{
-					// Schluessel gehoeren nie in den Quest Case, auch wenn eine
-					// Aufgabe sie braucht. Sie stapeln nicht - es geht immer um
-					// das ganze Stueck. Nimmt der KM Case ihn nicht, bleibt ein
-					// gebrauchter Schluessel hier, ein ueberzaehliger geht heim.
+					// Keys never belong in the Quest Case, even if a
+					// quest needs them. They don't stack - it is always about
+					// the whole item. If the KM Case doesn't take it, a
+					// needed key stays here, a surplus one goes home.
 					if (await Verschieben(steuerung, it, 0, km))
 					{
 						b.InDenKmCase++;
@@ -268,9 +296,9 @@ namespace AufgabenGepaeck
 			return b;
 		}
 
-		/// <summary>anzahl 0 = ganzer Gegenstand, sonst so viele Stuecke
-		/// abteilen. Platz sucht das Spiel, die Filter der Faecher (und
-		/// Keymasters Grenze fuer fremde Schluessel) prueft es dabei mit.</summary>
+		/// <summary>anzahl 0 = whole item, otherwise split off that many
+		/// pieces. The game finds the slot and checks the grid filters (and
+		/// Keymaster's limit for foreign keys) along the way.</summary>
 		private static async Task<bool> Verschieben(InventoryController steuerung, Item was, int anzahl, CompoundItem ziel)
 		{
 			if (ziel?.Grids == null)
@@ -298,16 +326,16 @@ namespace AufgabenGepaeck
 				}
 				try
 				{
-					IResult r = await steuerung.TryRunNetworkTransaction(vorgang);
+					IResult r = await steuerung.TryRunNetworkTransaction(vorgang).AsManaged();
 					if (r != null && r.Succeed)
 					{
 						return true;
 					}
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen: " + Einpacker.Anzeigename(was) + " abgelehnt - " + r?.Error);
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up: " + Einpacker.Anzeigename(was) + " rejected - " + r?.Error);
 				}
 				catch (Exception ex)
 				{
-					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Aufraeumen: " + Einpacker.Anzeigename(was) + " - " + ex.Message);
+					MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] Clean-up: " + Einpacker.Anzeigename(was) + " - " + ex.Message);
 				}
 				return false;
 			}

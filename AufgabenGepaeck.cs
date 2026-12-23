@@ -1,3 +1,4 @@
+using BepInEx.Unity.IL2CPP;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -17,7 +18,10 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.Matchmaker;
 using HarmonyLib;
-using Newtonsoft.Json.Linq;
+using Il2CppInterop.Runtime.Injection;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
+using System.Text.Json;
 using UnityEngine;
 
 [assembly: CompilationRelaxations(8)]
@@ -26,12 +30,12 @@ using UnityEngine;
 [assembly: TargetFramework(".NETFramework,Version=v4.7.1", FrameworkDisplayName = ".NET Framework 4.7.1")]
 [assembly: AssemblyCompany("AufgabenGepaeck")]
 [assembly: AssemblyConfiguration("Release")]
-[assembly: AssemblyDescription("Packt vor dem Raid die Aufgaben-Gegenstaende der gewaehlten Karte ein")]
-[assembly: AssemblyFileVersion("1.3.2.0")]
-[assembly: AssemblyInformationalVersion("1.3.2")]
+[assembly: AssemblyDescription("Packs the quest items for the selected map before the raid")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyInformationalVersion("2.0.0")]
 [assembly: AssemblyProduct("AufgabenGepaeck")]
 [assembly: AssemblyTitle("Aufgaben-Gepaeck")]
-[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
 namespace AufgabenGepaeck
 {
 	internal class Platzierung
@@ -56,10 +60,10 @@ namespace AufgabenGepaeck
 
 		public readonly List<string> Karten = new List<string>();
 	}
-	/// <summary>Eine Bedingung einer Aufgabe, die Gegenstaende verlangt:
-	/// <see cref="Anzahl"/> Stueck von EINER der <see cref="Ziele"/>
-	/// (mehrere Vorlagen sind Alternativen). Grundlage fuers Aufraeumen
-	/// des Quest Case nach dem Raid.</summary>
+	/// <summary>A quest condition that requires items:
+	/// <see cref="Anzahl"/> pieces of ONE of the <see cref="Ziele"/>
+	/// (several templates are alternatives). Basis for tidying up
+	/// the Quest Case after the raid.</summary>
 	internal class Anforderung
 	{
 		public string BedingungId;
@@ -78,14 +82,14 @@ namespace AufgabenGepaeck
 
 		public int Anzahl;
 
-		// Zusatzstueck fuer Platzieren/Ablegen (Fehlversuch-Sicherheit).
+		// Extra piece for placing/leaving items (safety in case of a failed attempt).
 		public int Reserve;
 
 		public readonly List<string> Aufgaben = new List<string>();
 	}
-	// Loest Vorlagen-IDs in lesbare Gegenstandsnamen auf. Quelle ist die
-	// Sprachdatei des Servers - unabhaengig davon, ob der Gegenstand im Spiel
-	// gerade als Objekt vorliegt. Genau das fehlte in den "fehlt:"-Meldungen.
+	// Resolves template IDs into readable item names. The source is the
+	// server's language file - regardless of whether the item currently
+	// exists as an object in the game. Exactly that was missing in the "fehlt:" messages.
 	internal static class Gegenstandsnamen
 	{
 		private static Dictionary<string, string> _namen;
@@ -94,10 +98,10 @@ namespace AufgabenGepaeck
 
 		public static string OrdnerSuchen(string spielordner)
 		{
-			// Seit SPT 4.1 liegt der Server unter SPT_Runtime/ - derselbe
-			// Umzug wie bei der quests.json (DateiSuchen). Ohne diesen Pfad
-			// wurde keine Sprachdatei gefunden, und die "fehlt:"-Meldungen
-			// zeigten wieder die nackte Vorlagen-ID.
+			// Since SPT 4.1 the server lives under SPT_Runtime/ - the same
+			// move as for quests.json (DateiSuchen). Without this path
+			// no language file was found, and the "fehlt:" messages
+			// showed the bare template ID again.
 			return new string[3]
 			{
 				Path.Combine(spielordner, "SPT_Runtime/SPT_Data/database/locales/global"),
@@ -125,13 +129,13 @@ namespace AufgabenGepaeck
 				{
 					return;
 				}
-				JObject jObject = JObject.Parse(File.ReadAllText(datei));
-				foreach (JProperty item in jObject.Properties())
+				using JsonDocument dokument = JsonDocument.Parse(File.ReadAllText(datei), Json.Optionen);
+				foreach (JsonProperty item in dokument.RootElement.EnumerateObject())
 				{
 					if (item.Name.EndsWith(" Name"))
 					{
 						string key = item.Name.Substring(0, item.Name.Length - 5);
-						string text = (string)item.Value;
+						string text = Json.Text(item.Value);
 						if (!string.IsNullOrEmpty(text))
 						{
 							_namen[key] = text;
@@ -155,6 +159,57 @@ namespace AufgabenGepaeck
 		}
 	}
 
+	/// <summary>Reading helpers that behave like the Newtonsoft casts of the 4.1 version.</summary>
+	internal static class Json
+	{
+		public static readonly JsonDocumentOptions Optionen = new JsonDocumentOptions
+		{
+			CommentHandling = JsonCommentHandling.Skip,
+			AllowTrailingCommas = true
+		};
+
+		/// <summary>Property of an object, or default (ValueKind Undefined).</summary>
+		public static JsonElement Feld(JsonElement objekt, string name)
+		{
+			return (objekt.ValueKind == JsonValueKind.Object && objekt.TryGetProperty(name, out JsonElement e)) ? e : default;
+		}
+
+		public static string Text(JsonElement e)
+		{
+			switch (e.ValueKind)
+			{
+			case JsonValueKind.String: return e.GetString();
+			case JsonValueKind.Number: return e.GetRawText();
+			case JsonValueKind.True: return "True";
+			case JsonValueKind.False: return "False";
+			default: return null;
+			}
+		}
+
+		public static int? Ganz(JsonElement e)
+		{
+			switch (e.ValueKind)
+			{
+			case JsonValueKind.Number: return Convert.ToInt32(e.GetDouble());
+			case JsonValueKind.String: return Convert.ToInt32(e.GetString(), System.Globalization.CultureInfo.InvariantCulture);
+			case JsonValueKind.True: return 1;
+			case JsonValueKind.False: return 0;
+			default: return null;
+			}
+		}
+
+		public static bool Wahr(JsonElement e)
+		{
+			switch (e.ValueKind)
+			{
+			case JsonValueKind.True: return true;
+			case JsonValueKind.String: return bool.TryParse(e.GetString(), out bool b) && b;
+			case JsonValueKind.Number: return e.GetDouble() != 0.0;
+			default: return false;
+			}
+		}
+	}
+
 	internal static class Aufgabendaten
 	{
 		private static readonly string[][] Kartenpaare = new string[2][]
@@ -167,8 +222,8 @@ namespace AufgabenGepaeck
 
 		private static Dictionary<string, Kartenangabe> _kartenangaben;
 
-		// Je Aufgabe alle Bedingungen, die Gegenstaende verlangen (Abgeben,
-		// Ablegen, Marker) - unabhaengig von der Karte.
+		// For each quest, all conditions that require items (hand over,
+		// leave, markers) - regardless of the map.
 		private static Dictionary<string, List<Anforderung>> _anforderungen;
 
 		public static bool Geladen => _aufgaben != null;
@@ -185,11 +240,11 @@ namespace AufgabenGepaeck
 				}
 				return wunschpfad;
 			}
-			// Reihenfolge = Alter der SPT-Ordnerstruktur, neueste zuerst.
-			// Seit SPT 4.1 liegt der Server unter SPT_Runtime/ - die beiden
-			// alten Pfade gehen dort ins Leere, und genau daran ist das
-			// Einpacken ab 4.1.6 gescheitert (Warnung "Aufgaben-Datenbank
-			// nicht gefunden").
+			// Order = age of the SPT folder layout, newest first.
+			// Since SPT 4.1 the server lives under SPT_Runtime/ - the two
+			// old paths lead nowhere there, and that is exactly why
+			// packing failed from 4.1.6 on (warning "quest database
+			// not found").
 			return new string[3]
 			{
 				Path.Combine(spielordner, "SPT_Runtime/SPT_Data/database/templates/quests.json"),
@@ -207,61 +262,64 @@ namespace AufgabenGepaeck
 			string text = DateiSuchen(spielordner, wunschpfad);
 			if (text == null)
 			{
-				Meldung = "Die Aufgaben-Datenbank des Servers wurde nicht gefunden. Erwartet unter <Spielordner>/SPT_Runtime/SPT_Data/database/templates/quests.json (aeltere SPT-Staende: SPT/ bzw. SPT_Data/Server/) - sonst den Pfad im F12-Menue eintragen.";
+				Meldung = "The server's quest database was not found. Expected at <game folder>/SPT_Runtime/SPT_Data/database/templates/quests.json (older SPT versions: SPT/ or SPT_Data/Server/) - otherwise enter the path in the F12 menu.";
 				return false;
 			}
 			Dictionary<string, Aufgabe> dictionary = new Dictionary<string, Aufgabe>();
 			Dictionary<string, List<Anforderung>> anforderungen = new Dictionary<string, List<Anforderung>>();
-			foreach (JProperty item in JObject.Parse(File.ReadAllText(text)).Properties())
+			using JsonDocument dokument = JsonDocument.Parse(File.ReadAllText(text), Json.Optionen);
+			foreach (JsonProperty item in dokument.RootElement.EnumerateObject())
 			{
-				JToken value = item.Value;
-				JObject val = (JObject)(object)((value is JObject) ? value : null);
-				if (val == null)
+				JsonElement val = item.Value;
+				if (val.ValueKind != JsonValueKind.Object)
 				{
 					continue;
 				}
-				// Seit SPT 4.1 ist "conditions" ein Objekt mit den Listen
-				// AvailableForStart / AvailableForFinish / Fail - frueher war
-				// es selbst die Liste. Mit dem alten "as JArray" kam hier
-				// immer null heraus, und der Mod packte seit 4.1.6 nichts mehr.
-				JToken bedingungen = val["conditions"];
-				JArray val2 = (bedingungen as JArray) ?? ((bedingungen as JObject)?["AvailableForFinish"] as JArray);
-				if (val2 == null)
+				// Since SPT 4.1, "conditions" is an object with the lists
+				// AvailableForStart / AvailableForFinish / Fail - before, it
+				// was the list itself. With the old "as JArray" this always
+				// yielded null, and the mod had packed nothing since 4.1.6.
+				JsonElement val2 = Json.Feld(val, "conditions");
+				if (val2.ValueKind == JsonValueKind.Object)
+				{
+					val2 = Json.Feld(val2, "AvailableForFinish");
+				}
+				if (val2.ValueKind != JsonValueKind.Array)
 				{
 					continue;
 				}
 				Aufgabe aufgabe = null;
-				foreach (JObject item2 in ((IEnumerable)val2).OfType<JObject>())
+				foreach (JsonElement item2 in val2.EnumerateArray())
 				{
-					string text2 = (string)item2["conditionType"];
+					if (item2.ValueKind != JsonValueKind.Object)
+					{
+						continue;
+					}
+					string text2 = Json.Text(Json.Feld(item2, "conditionType"));
 					AnforderungMerken(anforderungen, item.Name, text2, item2);
 					if (text2 != "LeaveItemAtLocation" && text2 != "PlaceBeacon")
 					{
 						continue;
 					}
-					JToken obj = item2["target"];
-					JArray val3 = (JArray)(object)((obj is JArray) ? obj : null);
-					if (val3 == null)
+					JsonElement val3 = Json.Feld(item2, "target");
+					if (val3.ValueKind != JsonValueKind.Array)
 					{
 						continue;
 					}
-					int num = ((item2["value"] == null) ? 1 : ((int?)item2["value"]).GetValueOrDefault(1));
+					int num = Json.Ganz(Json.Feld(item2, "value")).GetValueOrDefault(1);
 					if (num < 1)
 					{
 						num = 1;
 					}
-					foreach (string item3 in from t in (IEnumerable<JToken>)val3
-						select (string)t into t
-						where !string.IsNullOrEmpty(t)
-						select t)
+					foreach (string item3 in val3.EnumerateArray().Select(Json.Text).Where((string t) => !string.IsNullOrEmpty(t)))
 					{
 						if (aufgabe == null)
 						{
 							aufgabe = new Aufgabe
 							{
 								Id = item.Name,
-								Name = (((string)val["QuestName"]) ?? item.Name),
-								Karte = (((string)val["location"]) ?? "any")
+								Name = (Json.Text(Json.Feld(val, "QuestName")) ?? item.Name),
+								Karte = (Json.Text(Json.Feld(val, "location")) ?? "any")
 							};
 						}
 						aufgabe.Platzierungen.Add(new Platzierung
@@ -279,45 +337,39 @@ namespace AufgabenGepaeck
 			_aufgaben = dictionary;
 			_anforderungen = anforderungen;
 			_kartenangaben = KartenangabenLaden(spielordner);
-			Meldung = string.Format("{0} Aufgaben mit Mitbring-Gegenstaenden gelesen{1}.", _aufgaben.Count, (_kartenangaben == null) ? " (ohne TaskListLocations - Aufgaben mit Karte \"any\" bleiben ungenau)" : (", dazu " + _kartenangaben.Count + " Kartenangaben von TaskListLocations"));
+			Meldung = string.Format("{0} quests with bring-along items read{1}.", _aufgaben.Count, (_kartenangaben == null) ? " (without TaskListLocations - quests with map \"any\" stay imprecise)" : (", plus " + _kartenangaben.Count + " map entries from TaskListLocations"));
 			return true;
 		}
 
-		private static void AnforderungMerken(Dictionary<string, List<Anforderung>> anforderungen, string aufgabeId, string art, JObject bedingung)
+		private static void AnforderungMerken(Dictionary<string, List<Anforderung>> anforderungen, string aufgabeId, string art, JsonElement bedingung)
 		{
 			if (art != "HandoverItem" && art != "LeaveItemAtLocation" && art != "PlaceBeacon")
 			{
 				return;
 			}
-			JArray ziele = bedingung["target"] as JArray;
-			if (ziele == null)
+			JsonElement ziele = Json.Feld(bedingung, "target");
+			if (ziele.ValueKind != JsonValueKind.Array)
 			{
 				return;
 			}
 			int anzahl = 1;
 			try
 			{
-				anzahl = ((bedingung["value"] == null) ? 1 : ((int?)bedingung["value"]).GetValueOrDefault(1));
+				anzahl = Json.Ganz(Json.Feld(bedingung, "value")).GetValueOrDefault(1);
 			}
 			catch
 			{
 			}
 			Anforderung a = new Anforderung
 			{
-				BedingungId = (string)bedingung["id"],
+				BedingungId = Json.Text(Json.Feld(bedingung, "id")),
 				Art = art,
-				Anzahl = Math.Max(1, anzahl)
+				Anzahl = Math.Max(1, anzahl),
+				NurGefunden = Json.Wahr(Json.Feld(bedingung, "onlyFoundInRaid"))
 			};
-			try
+			foreach (JsonElement z in ziele.EnumerateArray())
 			{
-				a.NurGefunden = bedingung["onlyFoundInRaid"] != null && (bool)bedingung["onlyFoundInRaid"];
-			}
-			catch
-			{
-			}
-			foreach (JToken z in ziele)
-			{
-				string t = (string)z;
+				string t = Json.Text(z);
 				if (!string.IsNullOrEmpty(t))
 				{
 					a.Ziele.Add(t);
@@ -335,9 +387,9 @@ namespace AufgabenGepaeck
 			liste.Add(a);
 		}
 
-		/// <summary>Alle Gegenstands-Bedingungen der laufenden Aufgaben, auf
-		/// jeder Karte. Erledigte Bedingungen fallen weg, bei teilweise
-		/// abgegebenen zaehlt nur der Rest (Zaehler des Profils).</summary>
+		/// <summary>All item conditions of the active quests, on
+		/// every map. Completed conditions drop out; for partially
+		/// handed-over ones only the remainder counts (profile counters).</summary>
 		public static List<Anforderung> OffeneAnforderungen(EFT.Profile profil)
 		{
 			List<Anforderung> liste = new List<Anforderung>();
@@ -345,7 +397,7 @@ namespace AufgabenGepaeck
 			{
 				return liste;
 			}
-			foreach (EFT.Quests.QuestDataClass q in profil.QuestsData)
+			foreach (EFT.Quests.QuestStatusData q in profil.QuestsData)
 			{
 				if (q == null || (int)q.Status != 2 || string.IsNullOrEmpty(q.Id) || !_anforderungen.TryGetValue(q.Id, out List<Anforderung> bedingungen))
 				{
@@ -405,26 +457,22 @@ namespace AufgabenGepaeck
 			try
 			{
 				Dictionary<string, Kartenangabe> dictionary = new Dictionary<string, Kartenangabe>();
-				foreach (JProperty item in JObject.Parse(File.ReadAllText(path)).Properties())
+				using JsonDocument dokument = JsonDocument.Parse(File.ReadAllText(path), Json.Optionen);
+				foreach (JsonProperty item in dokument.RootElement.EnumerateObject())
 				{
-					JToken value = item.Value;
-					JObject val = (JObject)(object)((value is JObject) ? value : null);
-					if (val == null)
+					JsonElement val = item.Value;
+					if (val.ValueKind != JsonValueKind.Object)
 					{
 						continue;
 					}
 					Kartenangabe kartenangabe = new Kartenangabe
 					{
-						Art = (string)val["type"]
+						Art = Json.Text(Json.Feld(val, "type"))
 					};
-					JToken obj = val["locations"];
-					JArray val2 = (JArray)(object)((obj is JArray) ? obj : null);
-					if (val2 != null)
+					JsonElement val2 = Json.Feld(val, "locations");
+					if (val2.ValueKind == JsonValueKind.Array)
 					{
-						kartenangabe.Karten.AddRange(from k in (IEnumerable<JToken>)val2
-							select (string)k into k
-							where !string.IsNullOrEmpty(k)
-							select k);
+						kartenangabe.Karten.AddRange(val2.EnumerateArray().Select(Json.Text).Where((string k) => !string.IsNullOrEmpty(k)));
 					}
 					dictionary[item.Name] = kartenangabe;
 				}
@@ -562,7 +610,7 @@ namespace AufgabenGepaeck
 					value3.Anzahl = Math.Min(value3.Anzahl, deckel);
 				}
 			}
-			// Platzierungen enthalten nur PlaceBeacon/LeaveItemAtLocation, nie HandoverItem.
+			// Placements only contain PlaceBeacon/LeaveItemAtLocation, never HandoverItem.
 			foreach (Bedarf value4 in dictionary.Values)
 			{
 				value4.Reserve = Math.Max(0, reserve);
@@ -592,12 +640,6 @@ namespace AufgabenGepaeck
 	}
 	internal static class Einpacker
 	{
-		private static FieldInfo _feldSteuerung;
-
-		private static MethodInfo _methodeName;
-
-		private static bool _nameGesucht;
-
 		public static InventoryController SteuererHolen()
 		{
 			ItemUiContext instance = ItemUiContext.Instance;
@@ -605,16 +647,7 @@ namespace AufgabenGepaeck
 			{
 				return null;
 			}
-			if (_feldSteuerung == null)
-			{
-				_feldSteuerung = AccessTools.GetDeclaredFields(typeof(ItemUiContext)).FirstOrDefault((FieldInfo f) => f.FieldType == typeof(InventoryController));
-			}
-			if (_feldSteuerung == null)
-			{
-				return null;
-			}
-			object? value = _feldSteuerung.GetValue(instance);
-			return (InventoryController)((value is InventoryController) ? value : null);
+			return instance._inventoryController;
 		}
 
 		public static string Anzeigename(Item gegenstand)
@@ -623,38 +656,23 @@ namespace AufgabenGepaeck
 			{
 				return "?";
 			}
-			if (!_nameGesucht)
+			try
 			{
-				_nameGesucht = true;
-				try
+				string text = gegenstand.LocalizedName();
+				if (!string.IsNullOrEmpty(text))
 				{
-					_methodeName = typeof(Item).Assembly.GetTypes().SelectMany((Type t) => t.GetMethods(BindingFlags.Static | BindingFlags.Public)).FirstOrDefault((MethodInfo m) => m.Name == "LocalizedName" && m.ReturnType == typeof(string) && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType == typeof(Item));
-				}
-				catch
-				{
-					_methodeName = null;
+					return text;
 				}
 			}
-			if (_methodeName != null)
+			catch
 			{
-				try
-				{
-					string text = _methodeName.Invoke(null, new object[1] { gegenstand }) as string;
-					if (!string.IsNullOrEmpty(text))
-					{
-						return text;
-					}
-				}
-				catch
-				{
-				}
 			}
 			return gegenstand.StringTemplateId;
 		}
 
-		// Laeuft den Gegenstand und alles darin rekursiv ab. Bewusst ueber die
-		// Schnittstelle IItemContainer statt ueber den obfuskierten Klassennamen -
-		// der aendert sich mit jedem EFT-Update.
+		// Walks the item and everything inside it recursively. Deliberately via the
+		// IItemContainer interface instead of the obfuscated class name -
+		// that changes with every EFT update.
 		internal static IEnumerable<Item> AlleGegenstaende(Item wurzel)
 		{
 			if (wurzel == null)
@@ -690,8 +708,8 @@ namespace AufgabenGepaeck
 				select i).Sum((Item i) => Math.Max(1, i.StackObjectsCount));
 		}
 
-		/// <summary>KM Case von Keymaster (LennoxP90). Sein erstes Fach nimmt
-		/// nur Schluessel und Schluesselkarten.</summary>
+		/// <summary>KM Case from Keymaster (LennoxP90). Its first grid only
+		/// takes keys and keycards.</summary>
 		internal const string KmCaseId = "6707ed1c4b4d4b6d00000001";
 
 		internal static bool IstSchluessel(Item gegenstand)
@@ -734,8 +752,8 @@ namespace AufgabenGepaeck
 				list.Add((EquipmentSlot)5);
 			}
 			List<CompoundItem> list2 = new List<CompoundItem>();
-			// Schluessel gehoeren in den KM Case, nie in den Quest Case.
-			// Ohne KM Case gilt die alte Reihenfolge - ohne Quest Case.
+			// Keys belong in the KM Case, never in the Quest Case.
+			// Without a KM Case the old order applies - without the Quest Case.
 			if (IstSchluessel(gegenstand))
 			{
 				CompoundItem km = ImSicherheitsbehaelterSuchen(ausruestung, KmCaseId);
@@ -744,8 +762,8 @@ namespace AufgabenGepaeck
 					list2.Add(km);
 				}
 			}
-			// Quest Case im Sicherheitsbehaelter hat Vorrang vor allem
-			// anderen. Ohne Koffer bleibt alles wie bisher.
+			// The Quest Case in the secure container takes priority over
+			// everything else. Without the case everything stays as before.
 			else if (MainPlugin.QuestCaseZuerst.Value)
 			{
 				CompoundItem koffer = QuestCaseSuchen(ausruestung);
@@ -766,9 +784,9 @@ namespace AufgabenGepaeck
 			return list2;
 		}
 
-		// Sucht den Quest Case irgendwo im Sicherheitsbehaelter (auch
-		// verschachtelt). Erkennung ueber die feste Vorlagen-ID, die der
-		// Server-Teil (AufgabenGepaeckServer.dll) vergibt.
+		// Looks for the Quest Case anywhere in the secure container (also
+		// nested). Identified by the fixed template ID assigned by the
+		// server part (AufgabenGepaeckServer.dll).
 		internal static CompoundItem QuestCaseSuchen(InventoryEquipment ausruestung)
 		{
 			return ImSicherheitsbehaelterSuchen(ausruestung, QuestCaseFenster.KofferId);
@@ -930,16 +948,16 @@ namespace AufgabenGepaeck
 			return Gegenstandsnamen.Name(bedarf.Vorlage);
 		}
 	}
-	[BepInPlugin("com.kaan.aufgaben-gepaeck", "Aufgaben-Gepaeck", "1.3.2")]
-	[BepInDependency("com.SPT.core")]
-	// Weich: nur damit StashManagementHelper VOR uns geladen ist und
-	// QuestCaseSortieren seine Pruefungen findet. Ohne ihn laeuft alles.
+	[BepInPlugin("com.kaan.aufgaben-gepaeck", "Aufgaben-Gepaeck", "2.0.0")]
+	[BepInDependency("com.sptushonka.core")]
+	// Soft: only so that StashManagementHelper is loaded BEFORE us and
+	// QuestCaseSortieren finds its checks. Everything works without it.
 	[BepInDependency(QuestCaseSortieren.HelferGuid, BepInDependency.DependencyFlags.SoftDependency)]
-	public class MainPlugin : BaseUnityPlugin
+	public class MainPlugin : BasePlugin
 	{
 		internal static MainPlugin Selbst;
 
-		internal static ManualLogSource Log;
+		internal static new ManualLogSource Log;
 
 		internal static ConfigEntry<bool> Eingeschaltet;
 
@@ -975,7 +993,7 @@ namespace AufgabenGepaeck
 
 		internal static ConfigEntry<bool> QuestCaseAufraeumen;
 
-		private void Awake()
+		public override void Load()
 		{
 			//IL_006a: Unknown result type (might be due to invalid IL or missing references)
 			//IL_0074: Expected O, but got Unknown
@@ -983,65 +1001,98 @@ namespace AufgabenGepaeck
 			//IL_01a8: Unknown result type (might be due to invalid IL or missing references)
 			//IL_01b5: Expected O, but got Unknown
 			Selbst = this;
-			Log = base.Logger;
-			Eingeschaltet = ((BaseUnityPlugin)this).Config.Bind<bool>("1. Allgemein", "Eingeschaltet", true, "Packt beim Raid-Start die Aufgaben-Gegenstaende der gewaehlten Karte ein.");
-			UeberallAufgaben = ((BaseUnityPlugin)this).Config.Bind<bool>("1. Allgemein", "Ueberall-Aufgaben mitnehmen", true, "Auch Gegenstaende fuer Aufgaben einpacken, die auf jeder Karte zaehlen. Aus, wenn nur karten-eigene Aufgaben zaehlen sollen.");
-			HoechstzahlProGegenstand = ((BaseUnityPlugin)this).Config.Bind<int>("1. Allgemein", "Hoechstzahl je Gegenstand", 10, new ConfigDescription("Sicherheitsnetz: nie mehr als so viele Stueck eines Gegenstands einpacken. Greift vor allem, wenn TaskListLocations fehlt - dann waeren fuer \"Is This a Reference\" sonst 24 WI-FI-Kameras faellig. 0 schaltet die Grenze ab.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(0, 50), Array.Empty<object>()));
-			ReserveStuecke = ((BaseUnityPlugin)this).Config.Bind<int>("1. Allgemein", "Spare items for place/leave objectives", 1, new ConfigDescription("Extra pieces per item type to take along for objectives where an item is placed or left in the raid (markers, beacons, packs), so one failed attempt does not cost the quest. Only taken if the stash has enough; never for hand-over items. Unused spares go back to the stash after the raid (Quest Case clean-up). 0 = off.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(0, 3), Array.Empty<object>()));
-			ZielRucksack = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Rucksack", true, "Zuerst in den Rucksack legen.");
-			ZielWeste = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Taktische Weste", true, "Danach in die Weste.");
-			ZielTaschen = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Taschen", true, "Danach in die Hosentaschen.");
-			ZielSicherheitsbehaelter = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Sicherheitsbehaelter", false, "In den Sicherheitsbehaelter legen. Aus, weil der Inhalt den Tod ueberlebt - das nimmt dem Mitbringen jedes Risiko.");
-			ZielTresorZuerst = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Zuerst in den Sicherheitsbehaelter", true, "Wenn der Sicherheitsbehaelter erlaubt ist: ihn zuerst fuellen statt zuletzt. Sonst landen Aufgabengegenstaende im Rucksack, solange dort Platz ist.");
-			MeldungAnzeigen = ((BaseUnityPlugin)this).Config.Bind<bool>("3. Anzeige", "Meldung im Spiel", true, "Blendet nach dem Einpacken kurz ein, was eingepackt wurde und was fehlt.");
-			DatenbankPfad = ((BaseUnityPlugin)this).Config.Bind<string>("4. Fortgeschritten", "Pfad zur quests.json", "", "Leer lassen - dann wird die Aufgaben-Datenbank des Servers automatisch gesucht. Nur ausfuellen, wenn der SPT-Server woanders liegt.");
-			QuestCaseZuerst = ((BaseUnityPlugin)this).Config.Bind<bool>("2. Wohin", "Quest Case zuerst", true, "Liegt ein Quest Case im Sicherheitsbehaelter, wird er vor allem anderen gefuellt - unabhaengig von der Einstellung 'Sicherheitsbehaelter'. Ohne Koffer bleibt alles wie bisher.");
-			QuestCaseRollen = ((BaseUnityPlugin)this).Config.Bind<bool>("5. Quest Case", "Fenster rollen", true, "Das Fenster des Quest Case zeigt nur einen Ausschnitt und rollt mit dem Mausrad bzw. dem Rollbalken. Aus = Spiel-Fenster in voller Hoehe (ragt dann ueber den Bildschirm). Wirkt beim naechsten Oeffnen.");
-			QuestCaseZeilen = ((BaseUnityPlugin)this).Config.Bind<int>("5. Quest Case", "Sichtbare Zeilen", 10, new ConfigDescription("Wie viele Zeilen das Fenster hoechstens zeigt. Wird zusaetzlich auf die Bildschirmhoehe begrenzt.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(3, 30), Array.Empty<object>()));
-			QuestCaseRaste = ((BaseUnityPlugin)this).Config.Bind<int>("5. Quest Case", "Zeilen je Mausrad-Raste", 2, new ConfigDescription("So viele Zeilen rollt das Fenster pro Raste des Mausrads.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(1, 10), Array.Empty<object>()));
-			QuestCaseWieLager = ((BaseUnityPlugin)this).Config.Bind<bool>("5. Quest Case", "Wie das Lager sortieren", true, "Der Sortierknopf ordnet den Quest Case genau wie das Lager (Reihenfolge, Stapeln, Zusammenklappen, Drehen - die Einstellungen von StashManagementHelper). Aus = nackte Spiel-Sortierung. Ohne StashManagementHelper wirkungslos.");
-			QuestCaseAufraeumen = ((BaseUnityPlugin)this).Config.Bind<bool>("5. Quest Case", "Nach dem Raid aufräumen", true, "Zurueck im Menue nach einem Raid: Was im Quest Case liegt und keine laufende Aufgabe braucht, kommt ins Versteck. Schluessel kommen in den KM Case (Keymaster), wenn er Platz hat, sonst ins Versteck.");
-			Harmony harmony = new Harmony("com.kaan.aufgaben-gepaeck");
-			// Der Fenster-Patch steht fuer sich: er soll auch greifen, wenn
-			// der Raid-Bildschirm sich einmal aendert.
+			Log = base.Log;
+			Eingeschaltet = ((BasePlugin)this).Config.Bind<bool>("1. General", "Enabled", true, "Packs the quest items for the selected map when the raid starts.");
+			UeberallAufgaben = ((BasePlugin)this).Config.Bind<bool>("1. General", "Include any-map quests", true, "Also pack items for quests that count on every map. Off if only map-specific quests should count.");
+			HoechstzahlProGegenstand = ((BasePlugin)this).Config.Bind<int>("1. General", "Maximum per item", 10, new ConfigDescription("Safety net: never pack more than this many of one item. Matters mostly when TaskListLocations is missing - otherwise \"Is This a Reference\" would call for 24 WI-FI cameras. 0 turns the limit off.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(0, 50), Array.Empty<object>()));
+			ReserveStuecke = ((BasePlugin)this).Config.Bind<int>("1. General", "Spare items for place/leave objectives", 1, new ConfigDescription("Extra pieces per item type to take along for objectives where an item is placed or left in the raid (markers, beacons, packs), so one failed attempt does not cost the quest. Only taken if the stash has enough; never for hand-over items. Unused spares go back to the stash after the raid (Quest Case clean-up). 0 = off.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(0, 3), Array.Empty<object>()));
+			ZielRucksack = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Backpack", true, "Put into the backpack first.");
+			ZielWeste = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Tactical rig", true, "Then into the rig.");
+			ZielTaschen = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Pockets", true, "Then into the pockets.");
+			ZielSicherheitsbehaelter = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Secure container", false, "Put into the secure container. Off, because its contents survive death - that removes all risk from bringing the items.");
+			ZielTresorZuerst = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Secure container first", true, "If the secure container is allowed: fill it first instead of last. Otherwise quest items end up in the backpack as long as there is room.");
+			MeldungAnzeigen = ((BasePlugin)this).Config.Bind<bool>("3. Display", "In-game message", true, "Briefly shows what was packed and what is missing after packing.");
+			DatenbankPfad = ((BasePlugin)this).Config.Bind<string>("4. Advanced", "Path to quests.json", "", "Leave empty - the server's quest database is then found automatically. Only fill in if the SPT server is somewhere else.");
+			QuestCaseZuerst = ((BasePlugin)this).Config.Bind<bool>("2. Destination", "Quest Case first", true, "If a Quest Case is in the secure container, it is filled before anything else - regardless of the 'Secure container' setting. Without the case nothing changes.");
+			QuestCaseRollen = ((BasePlugin)this).Config.Bind<bool>("5. Quest Case", "Scrollable window", true, "The Quest Case window shows only a section and scrolls with the mouse wheel or the scroll bar. Off = the game's window at full height (then reaches past the screen). Applies the next time it is opened.");
+			QuestCaseZeilen = ((BasePlugin)this).Config.Bind<int>("5. Quest Case", "Visible rows", 10, new ConfigDescription("How many rows the window shows at most. Also limited by the screen height.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(3, 30), Array.Empty<object>()));
+			QuestCaseRaste = ((BasePlugin)this).Config.Bind<int>("5. Quest Case", "Rows per wheel notch", 2, new ConfigDescription("How many rows the window scrolls per notch of the mouse wheel.", (AcceptableValueBase)(object)new AcceptableValueRange<int>(1, 10), Array.Empty<object>()));
+			QuestCaseWieLager = ((BasePlugin)this).Config.Bind<bool>("5. Quest Case", "Sort like the stash", true, "The sort button arranges the Quest Case just like the stash (order, stacking, folding, rotating - the StashManagementHelper settings). Off = plain game sorting. Has no effect without StashManagementHelper.");
+			QuestCaseAufraeumen = ((BasePlugin)this).Config.Bind<bool>("5. Quest Case", "Clean up after raid", true, "Back in the menu after a raid: anything in the Quest Case that no active quest needs goes to the stash. Keys go into the KM Case (Keymaster) if it has room, otherwise into the stash.");
+			SettingsMigration.Run(Config, Log,
+				("1. Allgemein", "Eingeschaltet", Eingeschaltet),
+				("1. Allgemein", "Ueberall-Aufgaben mitnehmen", UeberallAufgaben),
+				("1. Allgemein", "Hoechstzahl je Gegenstand", HoechstzahlProGegenstand),
+				("1. Allgemein", "Spare items for place/leave objectives", ReserveStuecke),
+				("2. Wohin", "Rucksack", ZielRucksack),
+				("2. Wohin", "Taktische Weste", ZielWeste),
+				("2. Wohin", "Taschen", ZielTaschen),
+				("2. Wohin", "Sicherheitsbehaelter", ZielSicherheitsbehaelter),
+				("2. Wohin", "Zuerst in den Sicherheitsbehaelter", ZielTresorZuerst),
+				("3. Anzeige", "Meldung im Spiel", MeldungAnzeigen),
+				("4. Fortgeschritten", "Pfad zur quests.json", DatenbankPfad),
+				("2. Wohin", "Quest Case zuerst", QuestCaseZuerst),
+				("5. Quest Case", "Fenster rollen", QuestCaseRollen),
+				("5. Quest Case", "Sichtbare Zeilen", QuestCaseZeilen),
+				("5. Quest Case", "Zeilen je Mausrad-Raste", QuestCaseRaste),
+				("5. Quest Case", "Wie das Lager sortieren", QuestCaseWieLager),
+				("5. Quest Case", "Nach dem Raid aufräumen", QuestCaseAufraeumen));
+			// The window patch stands on its own: it should still work if
+			// the raid screen changes some day.
 			try
 			{
-				QuestCaseFenster.Anmelden(harmony);
+				QuestCaseFenster.Anmelden();
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogError((object)("[Aufgaben-Gepaeck] Quest-Case-Fenster: konnte nicht ansetzen (" + ex.Message + ") - das Fenster bleibt das normale Spiel-Fenster."));
+				Log.LogError((object)("[Aufgaben-Gepaeck] Quest Case window: could not hook in (" + ex.Message + ") - the window stays the game's normal window."));
 			}
 			try
 			{
-				QuestCaseSortieren.Anmelden(harmony);
+				QuestCaseSortieren.Anmelden();
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogError((object)("[Aufgaben-Gepaeck] Quest-Case-Sortierung: konnte nicht ansetzen (" + ex.Message + ") - der Quest Case sortiert mit der Spiel-Sortierung."));
+				Log.LogError((object)("[Aufgaben-Gepaeck] Quest Case sorting: could not hook in (" + ex.Message + ") - the Quest Case uses the game's sorting."));
 			}
 			try
 			{
-				Aufraeumer.Anmelden(harmony);
+				Aufraeumer.Anmelden();
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogError((object)("[Aufgaben-Gepaeck] Aufraeumen nach dem Raid: konnte nicht ansetzen (" + ex.Message + ")."));
+				Log.LogError((object)("[Aufgaben-Gepaeck] Clean-up after raid: could not hook in (" + ex.Message + ")."));
 			}
-			MethodInfo methodInfo = AccessTools.GetDeclaredMethods(typeof(MatchMakerAcceptScreen)).FirstOrDefault((MethodInfo m) => m.Name == "Show" && m.GetParameters().Length == 3);
+			MethodInfo methodInfo = AccessTools.Method(typeof(MatchMakerAcceptScreen), nameof(MatchMakerAcceptScreen.Show),
+				new[] { typeof(EFT.IEftSession), typeof(RaidSettings), typeof(RaidSettings) });
 			if (methodInfo == null)
 			{
-				base.Logger.LogError((object)"[Aufgaben-Gepaeck] Der Raid-Bildschirm hat sich geaendert - die Stelle MatchMakerAcceptScreen.Show(...) gibt es nicht mehr. Der Mod tut nichts.");
+				Log.LogError((object)"[Aufgaben-Gepaeck] The raid screen has changed - MatchMakerAcceptScreen.Show(...) no longer exists. The mod does nothing.");
 				return;
 			}
 			try
 			{
-				harmony.Patch((MethodBase)methodInfo, (HarmonyMethod)null, new HarmonyMethod(typeof(MainPlugin), "NachRaidBildschirm", (Type[])null), (HarmonyMethod)null, (HarmonyMethod)null, (HarmonyMethod)null);
-				base.Logger.LogInfo((object)"[Aufgaben-Gepaeck] Aktiv.");
+				new RaidBildschirmPatch().Enable();
+				Log.LogInfo((object)"[Aufgaben-Gepaeck] Active.");
 			}
 			catch (Exception ex)
 			{
-				base.Logger.LogError((object)("[Aufgaben-Gepaeck] Konnte nicht ansetzen: " + ex.Message));
+				Log.LogError((object)("[Aufgaben-Gepaeck] Could not hook in: " + ex.Message));
+			}
+		}
+
+		private class RaidBildschirmPatch : ModulePatch
+		{
+			protected override MethodBase GetTargetMethod()
+			{
+				return AccessTools.Method(typeof(MatchMakerAcceptScreen), nameof(MatchMakerAcceptScreen.Show),
+					new[] { typeof(EFT.IEftSession), typeof(RaidSettings), typeof(RaidSettings) });
+			}
+
+			[PatchPostfix]
+			private static void Danach(EFT.IEftSession session, RaidSettings raidSettings, RaidSettings offlineRaidSettings)
+			{
+				NachRaidBildschirm(session, raidSettings, offlineRaidSettings);
 			}
 		}
 
@@ -1056,17 +1107,17 @@ namespace AufgabenGepaeck
 			}
 			catch (Exception ex)
 			{
-				Selbst.Logger.LogError((object)("[Aufgaben-Gepaeck] Fehler beim Einpacken: " + ex));
+				Log.LogError((object)("[Aufgaben-Gepaeck] Error while packing: " + ex));
 			}
 		}
 
 		private static void Erledigen(EFT.IEftSession session, RaidSettings raidSettings, RaidSettings offlineRaidSettings)
 		{
-			ManualLogSource logger = Selbst.Logger;
+			ManualLogSource logger = Log;
 			string text = KarteBestimmen(raidSettings) ?? KarteBestimmen(offlineRaidSettings);
 			if (string.IsNullOrEmpty(text))
 			{
-				logger.LogWarning((object)"[Aufgaben-Gepaeck] Keine Karte erkannt - nichts zu tun.");
+				logger.LogWarning((object)"[Aufgaben-Gepaeck] No map detected - nothing to do.");
 				return;
 			}
 			Gegenstandsnamen.Laden(BepInEx.Paths.GameRootPath);
@@ -1079,36 +1130,36 @@ namespace AufgabenGepaeck
 			Profile val = ((session != null) ? ((EFT.IProfileSession)session).Profile : null);
 			if (val == null || val.QuestsData == null)
 			{
-				logger.LogWarning((object)"[Aufgaben-Gepaeck] Kein Profil mit Aufgaben gefunden.");
+				logger.LogWarning((object)"[Aufgaben-Gepaeck] No profile with quests found.");
 				return;
 			}
-			List<string> list = (from q in val.QuestsData
+			List<string> list = (from q in val.QuestsData.ToManagedList()
 				where q != null && (int)q.Status == 2 && !string.IsNullOrEmpty(q.Id)
 				select q.Id).ToList();
 			List<Bedarf> list2 = Aufgabendaten.Berechnen(text, list, UeberallAufgaben.Value, HoechstzahlProGegenstand.Value, ReserveStuecke.Value);
 			if (list2.Count == 0)
 			{
-				logger.LogInfo((object)$"[Aufgaben-Gepaeck] Karte {text}: keine der {list.Count} laufenden Aufgaben braucht etwas von zuhause.");
+				logger.LogInfo((object)$"[Aufgaben-Gepaeck] Map {text}: none of the {list.Count} active quests needs anything from home.");
 				return;
 			}
 			InventoryController val2 = Einpacker.SteuererHolen();
 			if (val2 == null)
 			{
-				logger.LogWarning((object)"[Aufgaben-Gepaeck] Der Inventar-Steuerer ist noch nicht bereit. Einmal das Inventar oeffnen und erneut auf READY gehen.");
+				logger.LogWarning((object)"[Aufgaben-Gepaeck] The inventory controller is not ready yet. Open the inventory once and press READY again.");
 				return;
 			}
 			Packbericht packbericht = Einpacker.Packen(val2, list2);
 			foreach (string item in packbericht.Eingepackt)
 			{
-				logger.LogInfo((object)("[Aufgaben-Gepaeck] eingepackt: " + item));
+				logger.LogInfo((object)("[Aufgaben-Gepaeck] packed: " + item));
 			}
 			foreach (string item2 in packbericht.Fehlt)
 			{
-				logger.LogInfo((object)("[Aufgaben-Gepaeck] fehlt im Lager: " + item2));
+				logger.LogInfo((object)("[Aufgaben-Gepaeck] missing in stash: " + item2));
 			}
 			foreach (string item3 in packbericht.KeinPlatz)
 			{
-				logger.LogInfo((object)("[Aufgaben-Gepaeck] kein Platz: " + item3));
+				logger.LogInfo((object)("[Aufgaben-Gepaeck] no room: " + item3));
 			}
 			if (MeldungAnzeigen.Value)
 			{
@@ -1125,8 +1176,8 @@ namespace AufgabenGepaeck
 					EFT.Communications.NotificationManager.DisplayMessageNotification("Aufgaben-Gepaeck: " + string.Join(", ", bericht.Eingepackt.ToArray()), (ENotificationDurationType)1, (ENotificationIconType)5, (Color?)null);
 				}
 				List<string> list = new List<string>();
-				list.AddRange(bericht.Fehlt.Select((string z) => "fehlt: " + z));
-				list.AddRange(bericht.KeinPlatz.Select((string z) => "kein Platz: " + z));
+				list.AddRange(bericht.Fehlt.Select((string z) => "missing: " + z));
+				list.AddRange(bericht.KeinPlatz.Select((string z) => "no room: " + z));
 				if (list.Count > 0)
 				{
 					EFT.Communications.NotificationManager.DisplayWarningNotification("Aufgaben-Gepaeck - " + string.Join(" | ", list.ToArray()), (ENotificationDurationType)1);

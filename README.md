@@ -6,17 +6,17 @@ Before the raid, packs the quest items of the selected map.
 
 This mod was **programmed by Claude**, an AI assistant made by Anthropic.
 **Kaan was the tester**: Kaan has no programming background, played with the mod
-on SPT 4.1.6, reported what went wrong, and Claude fixed it. No human programmer
+on SPT 5.0.0, reported what went wrong, and Claude fixed it. No human programmer
 has reviewed the code. It is open source so anyone can check it — if you find a
 bug, please open an [issue](https://github.com/Kaanori/spt-aufgabengepaeck/issues).
 
 ## Requirements
 
-- SPT 4.1.6 (EFT 0.16.9). This mod has a client part and a server part; the ZIP contains both.
+- SPT 5.0.0 (EFT 1.3.5.1). This version does not run on SPT 4.1 - see the older releases for that. This mod has a client part and a server part; the ZIP contains both.
 
 ## Installation
 
-1. Download `AufgabenGepaeck-1.3.2.zip` from the [Releases](https://github.com/Kaanori/spt-aufgabengepaeck/releases) page.
+1. Download `AufgabenGepaeck-2.0.0.zip` from the [Releases](https://github.com/Kaanori/spt-aufgabengepaeck/releases) page.
 2. Extract it **into your SPT game folder** (the folder that contains `EscapeFromTarkov.exe`).
    The ZIP already has the right layout; the mod ends up in `BepInEx/plugins/` (client part) and `SPT_Runtime/user/mods/AufgabenGepaeck/` (server part).
    On Windows, make sure "Extract All" does not add an extra subfolder.
@@ -26,14 +26,14 @@ bug, please open an [issue](https://github.com/Kaanori/spt-aufgabengepaeck/issue
 
 Delete the mod's files from `BepInEx/plugins/` (client part) and `SPT_Runtime/user/mods/AufgabenGepaeck/` (server part) (settings: `BepInEx/config/` for client mods) and restart the SPT server and the game.
 
-## Version 1.3.2 (2026-11-08)
+## What it does
 
-- **1.3.2:** new setting *Spare items for place/leave objectives* (0-3, default 1): packs extra pieces for place/leave objectives (markers, beacons), never for hand-over items. Unused spares return to the stash via the Quest Case clean-up.
-- **1.3.1:** the Quest Case sorts like the stash. After a raid it is tidied up: everything not needed for your active quests goes back to the stash, keys go to the KM Case (Keymaster).
+- When the raid confirmation screen opens, the quest items for the selected map (markers, beacons, items to place or hand over) are packed from the stash into your gear. **There is no key to press.**
+- It tells you what is missing.
+- *Spare items for place/leave objectives* (0-3, default 1) packs extra pieces for markers and beacons, never for hand-over items.
+- After the raid the Quest Case is tidied up: everything your active quests do not need goes back to the stash, keys go to the KM Case (Keymaster) if it has room.
 
-## Version 1.3.0 (2026-11-03) - Quest Case
-
-### What it is
+## The Quest Case
 
 ![The Quest Case window with scrollbar](https://raw.githubusercontent.com/Kaanori/spt-aufgabengepaeck/main/docs/quest-case.png)
 
@@ -45,7 +45,7 @@ containers, the Quest Case itself) - no storage inside storage.
 
 When a Quest Case sits anywhere inside your secure container, Aufgaben-Gepaeck
 packs the quest items for the selected map **into the Quest Case first**.
-Without a Quest Case everything works exactly as before.
+Without a Quest Case the items go into the other places you allow.
 
 A 30-row grid does not fit on screen, so the Quest Case window **scrolls**:
 mouse wheel (whole rows), a scroll bar on the right, and while dragging an
@@ -59,8 +59,8 @@ button) - it is only shown through a clipping frame that moves it.
 
 | Part | File | Goes to |
 |---|---|---|
-| Client plugin | `bin/Release/netstandard2.1/AufgabenGepaeck.dll` | `BepInEx/plugins/` |
-| Server mod (creates the item) | `Server/bin/Release/AufgabenGepaeckServer.dll` + `Server/questcase.json` | `SPT_Runtime/user/mods/AufgabenGepaeck/` |
+| Client plugin | `AufgabenGepaeck.dll` | `BepInEx/plugins/` |
+| Server mod (creates the item) | `AufgabenGepaeckServer.dll` + `questcase.json` | `SPT_Runtime/user/mods/AufgabenGepaeck/` |
 
 The server mod clones the vanilla Ammunition case (2x2, its 3D model), gives
 it the new grid and adds it to the grid filters of **every** secure container
@@ -90,17 +90,20 @@ F12 menu (BepInEx ConfigurationManager):
 
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
-| 2. Wohin | Quest Case zuerst | on | fill a Quest Case inside the secure container before anything else (independent of the "Sicherheitsbehaelter" switch) |
-| 5. Quest Case | Fenster rollen | on | scrolling window; off = the game's full-height window |
-| 5. Quest Case | Sichtbare Zeilen | 10 | max. visible rows (also capped to screen height) |
-| 5. Quest Case | Zeilen je Mausrad-Raste | 2 | rows per mouse wheel notch |
-
-### Also fixed in 1.3.0
-
-Since SPT 4.1 the `conditions` of a quest in `quests.json` are an object
-(`AvailableForStart` / `AvailableForFinish` / `Fail`) instead of a list. The
-old parser expected a list, found no quest at all and therefore packed nothing
-on 4.1.6. It now reads `AvailableForFinish` (and still accepts the old list).
+| 1. General | Enabled | on | master switch |
+| 1. General | Include any-map quests | on | also pack for objectives that are not tied to a map |
+| 1. General | Maximum per item | 10 | upper limit per item |
+| 1. General | Spare items for place/leave objectives | 1 | extra pieces (0-3) |
+| 2. Destination | Backpack / Tactical rig / Pockets | on | allowed places |
+| 2. Destination | Secure container | off | may the secure container be used |
+| 2. Destination | Secure container first | on | if allowed, fill it first |
+| 2. Destination | Quest Case first | on | fill a Quest Case inside the secure container before anything else (independent of "Secure container") |
+| 3. Display | In-game message | on | what was packed, what is missing |
+| 5. Quest Case | Scrollable window | on | off = the game's full-height window |
+| 5. Quest Case | Visible rows | 10 | max. visible rows (also capped to screen height) |
+| 5. Quest Case | Rows per wheel notch | 2 | |
+| 5. Quest Case | Sort like the stash | on | |
+| 5. Quest Case | Clean up after raid | on | |
 
 ### Removing the mod
 
@@ -115,46 +118,9 @@ The idea of a case in the secure container with a scrollable window comes from
 written independently; unlike Keymaster's virtualised key rows, it keeps the
 game's real grid so items of any size work.
 
-## Version 1.2.0 (2026-09-19)
-
-New setting **"Zuerst in den Sicherheitsbehaelter"** (first into the secure
-container) (section `2. Wohin`, on by default). Previously the secure
-container was at the end of the target list, so even with the container
-allowed, quest items still ended up in the backpack as long as there was
-room there. Now it is filled first, if allowed.
-
-As a reminder: **the mod has no key.** It hooks into
-`MatchMakerAcceptScreen.Show(...)` and packs automatically when the raid
-confirmation screen opens.
-
-## Version 1.1.0 (2026-09-19)
-
-Fixed: in the "fehlt:" (missing:) messages the bare template ID was shown
-instead of the item name, because `Aufgabenname()` simply returned
-`bedarf.Vorlage`. There is no item object for missing things, so
-`Anzeigename()` (which looks up `LocalizedName(Item)` via reflection) does
-not apply.
-
-New: `Gegenstandsnamen` reads `SPT/SPT_Data/database/locales/global/ge.json`
-(falling back to `en.json`) at startup and resolves template IDs via the
-keys `<id> Name`. Falls back to the ID if nothing is found.
-
-## Origin
-
-The source code was lost. This version was decompiled from
-`BepInEx/plugins/AufgabenGepaeck.dll` (1.0.0) and rebuilt.
-The original sits next to it as `AufgabenGepaeck.dll.original-1.0.0`.
-
-Fixed up during decompilation:
-- The iterator `AlleGegenstaende` could not be decompiled and was
-  rewritten — it now goes through `CompoundItem` instead of the obfuscated
-  `GClass3248`, which gets renamed with every EFT update.
-- `[BepInDependency]` lost its arguments: back to `com.SPT.core`.
-- Two `isinst` casts and `TryFindLocationForItem(..., ref)` -> `out`.
-
 ## Building from source
 
-Needs the .NET 10 SDK and an SPT 4.1.6 installation to build against.
+Needs the .NET 10 SDK and an SPT 5.0.0 installation (the server DLLs are referenced from there; the client references come from NuGet).
 
 ```bash
 ./build.sh             # Linux: build only

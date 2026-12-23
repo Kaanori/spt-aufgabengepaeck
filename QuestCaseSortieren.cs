@@ -1,31 +1,32 @@
 // ---------------------------------------------------------------
-//  Quest Case sortiert wie das Lager
+//  Quest Case sorts like the stash
 //
-//  Beide Sortierknoepfe (der des Spiel-Fensters und der vom Mod
-//  Sortierknopf) laufen ueber dieselbe Spiel-Routine
-//  ItemManipulator.Sort. Das "Lager-Sortieren" kommt NICHT vom Spiel,
-//  sondern vom Mod StashManagementHelper (Markosz). Der haengt sich an
-//  Sort, ItemSorter.Sort und Grid.FindFreeSpace und schaltet seine
-//  eigene Ordnung (Behaeltergroesse, Feldgroesse, Art), Stapeln,
-//  Zusammenklappen und das Drehen fuer die beste Lage nur ein, wenn
-//  zwei Pruefungen in StashManagementHelper.Helpers.ItemManager ja
-//  sagen:
+//  Both sort buttons (the game window's and the one from the
+//  Sortierknopf mod) go through the same game routine
+//  ItemManipulator.Sort. The "stash sorting" does NOT come from the game
+//  but from the mod StashManagementHelper (Markosz). It hooks into
+//  Sort, ItemSorter.Sort and Grid.FindFreeSpace and only enables its
+//  own order (container size, grid size, type), stacking,
+//  folding and rotating for the best fit if
+//  two checks in StashManagementHelper.Helpers.ItemManager say
+//  yes:
 //
-//    IsItemInStash(sortedItem)  - der Behaelter liegt im Lager
-//                                 (sonst nur mit "Sort other
-//                                 containers", das ist aus)
-//    IsStashGrid(grid)          - grid.ID == "hideout", also nur das
-//                                 Lagerraster selbst
+//    IsItemInStash(sortedItem)  - the container is in the stash
+//                                 (otherwise only with "Sort other
+//                                 containers", which is off)
+//    IsStashGrid(grid)          - grid.ID == "hideout", i.e. only the
+//                                 stash grid itself
 //
-//  Der Quest Case steckt im Sicherheitsbehaelter (Ausruestung), sein
-//  Fach heisst "main" - beide Pruefungen sagen nein, er bekam die
-//  nackte Spiel-Sortierung. Hier sagen sie fuer den Quest Case ja.
-//  Fehlt StashManagementHelper, passiert nichts.
+//  The Quest Case sits in the secure container (equipment), its
+//  grid is called "main" - both checks said no, it got the
+//  bare game sorting. Here they say yes for the Quest Case.
+//  If StashManagementHelper is missing, nothing happens.
 // ---------------------------------------------------------------
 using System;
 using System.Reflection;
 using EFT.InventoryLogic;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace AufgabenGepaeck
 {
@@ -33,24 +34,58 @@ namespace AufgabenGepaeck
 	{
 		internal const string HelferGuid = "com.markosz.stashmanagementhelper";
 
-		public static void Anmelden(Harmony harmony)
+		public static void Anmelden()
 		{
 			Type helfer = AccessTools.TypeByName("StashManagementHelper.Helpers.ItemManager");
 			if (helfer == null)
 			{
-				MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] StashManagementHelper nicht geladen - der Quest Case sortiert mit der Spiel-Sortierung.");
+				MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] StashManagementHelper not loaded - the Quest Case uses the game's sorting.");
 				return;
 			}
 			MethodInfo imLager = AccessTools.Method(helfer, "IsItemInStash", new Type[1] { typeof(Item) });
 			MethodInfo lagerRaster = AccessTools.Method(helfer, "IsStashGrid", new Type[1] { typeof(EFT.InventoryLogic.Grid) });
 			if (imLager == null || lagerRaster == null)
 			{
-				MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] StashManagementHelper hat sich geaendert (IsItemInStash/IsStashGrid fehlen) - der Quest Case sortiert mit der Spiel-Sortierung.");
+				MainPlugin.Log.LogWarning("[Aufgaben-Gepaeck] StashManagementHelper has changed (IsItemInStash/IsStashGrid missing) - the Quest Case uses the game's sorting.");
 				return;
 			}
-			harmony.Patch(imLager, null, new HarmonyMethod(typeof(QuestCaseSortieren), nameof(NachImLager)));
-			harmony.Patch(lagerRaster, null, new HarmonyMethod(typeof(QuestCaseSortieren), nameof(NachLagerRaster)));
-			MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest Case sortiert wie das Lager (StashManagementHelper).");
+			ImLagerPatch.Ziel = imLager;
+			new ImLagerPatch().Enable();
+			LagerRasterPatch.Ziel = lagerRaster;
+			new LagerRasterPatch().Enable();
+			MainPlugin.Log.LogInfo("[Aufgaben-Gepaeck] Quest Case is sorted like the stash (StashManagementHelper).");
+		}
+
+		private class ImLagerPatch : ModulePatch
+		{
+			internal static MethodInfo Ziel;
+
+			protected override MethodBase GetTargetMethod()
+			{
+				return Ziel;
+			}
+
+			[PatchPostfix]
+			private static void Danach(Item item, ref bool __result)
+			{
+				NachImLager(item, ref __result);
+			}
+		}
+
+		private class LagerRasterPatch : ModulePatch
+		{
+			internal static MethodInfo Ziel;
+
+			protected override MethodBase GetTargetMethod()
+			{
+				return Ziel;
+			}
+
+			[PatchPostfix]
+			private static void Danach(EFT.InventoryLogic.Grid grid, ref bool __result)
+			{
+				NachLagerRaster(grid, ref __result);
+			}
 		}
 
 		private static void NachImLager(Item item, ref bool __result)
