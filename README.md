@@ -1,6 +1,32 @@
 # AufgabenGepaeck (quest luggage)
 
-Before the raid, packs the quest items of the selected map.
+**Never forget a quest item again.** Before the raid the mod packs everything your quests need on the selected map, and it adds the **Quest Case**: 300 cells of space in your secure container.
+
+![The Quest Case window with scrollbar](https://raw.githubusercontent.com/Kaanori/spt-aufgabengepaeck/main/docs/quest-case.png)
+
+## Features
+
+### 🎒 Packing before the raid
+
+| Feature | What it does |
+|---|---|
+| **Packs by itself** | When the raid confirmation screen opens, the quest items for the selected map (markers, beacons, items to place or hand over) go from the stash into your gear. **There is no key to press** |
+| **Tells you what is missing** | An in-game message shows what was packed and what you do not have |
+| **Spare items** | Packs extra markers and beacons (0-3, default 1), never extra hand-over items |
+| **Tidies up after the raid** | Everything your active quests do not need goes from the Quest Case back to the stash, keys go to the KM Case (Keymaster) if it has room |
+
+### 📦 The Quest Case
+
+| Property | Details |
+|---|---|
+| **Size** | Takes **2x2** cells and holds one grid of **10 x 30 = 300 cells** (configurable) |
+| **Where to get it** | Therapist, loyalty level 1, 50,000 RUB (configurable) |
+| **Accepts** | Everything **except items that have grids of their own** (backpacks, rigs, cases, wallets, secure containers, the Quest Case itself) |
+| **Window** | Scrolls with the mouse wheel, the scroll bar, or by itself while you drag an item to the top or bottom edge |
+
+When a Quest Case is anywhere inside your secure container, quest items are packed **into it first**. Without one they go into the other places you allow.
+
+---
 
 ## How this mod was made (AI disclosure)
 
@@ -24,69 +50,15 @@ bug, please open an [issue](https://github.com/Kaanori/spt-aufgabengepaeck/issue
 
 ## Uninstall
 
+**First empty the Quest Case**, otherwise SPT deletes it together with everything inside.
+
 Delete the mod's files from `BepInEx/plugins/` (client part) and `SPT_Runtime/user/mods/AufgabenGepaeck/` (server part) (settings: `BepInEx/config/` for client mods) and restart the SPT server and the game.
 
-## What it does
+---
 
-- When the raid confirmation screen opens, the quest items for the selected map (markers, beacons, items to place or hand over) are packed from the stash into your gear. **There is no key to press.**
-- It tells you what is missing.
-- *Spare items for place/leave objectives* (0-3, default 1) packs extra pieces for markers and beacons, never for hand-over items.
-- After the raid the Quest Case is tidied up: everything your active quests do not need goes back to the stash, keys go to the KM Case (Keymaster) if it has room.
+## Settings
 
-## The Quest Case
-
-![The Quest Case window with scrollbar](https://raw.githubusercontent.com/Kaanori/spt-aufgabengepaeck/main/docs/quest-case.png)
-
-The **Quest Case** is a new item for people whose secure container is always
-full. It takes **2x2** cells in the secure container and holds one grid of
-**10 x 30 = 300 cells** inside (configurable). It accepts everything **except
-items that have grids of their own** (backpacks, rigs, cases, wallets, secure
-containers, the Quest Case itself) - no storage inside storage.
-
-When a Quest Case sits anywhere inside your secure container, Aufgaben-Gepaeck
-packs the quest items for the selected map **into the Quest Case first**.
-Without a Quest Case the items go into the other places you allow.
-
-A 30-row grid does not fit on screen, so the Quest Case window **scrolls**:
-mouse wheel (whole rows), a scroll bar on the right, and while dragging an
-item the window scrolls by itself when you hold it at the top or bottom edge.
-The game's own grid is kept as it is (any item size, drag and drop, sorting
-button) - it is only shown through a clipping frame that moves it.
-
-**Where to get it:** Therapist, loyalty level 1, 50,000 RUB (configurable).
-
-### Two parts
-
-| Part | File | Goes to |
-|---|---|---|
-| Client plugin | `AufgabenGepaeck.dll` | `BepInEx/plugins/` |
-| Server mod (creates the item) | `AufgabenGepaeckServer.dll` + `questcase.json` | `SPT_Runtime/user/mods/AufgabenGepaeck/` |
-
-The server mod clones the vanilla Ammunition case (2x2, its 3D model), gives
-it the new grid and adds it to the grid filters of **every** secure container
-(everything under the `MobContainer` class, including containers added by
-other mods - done at server start and again on the first client request, after
-all mods have loaded). Nothing in the database files is touched; all changes
-happen in memory at runtime.
-
-Fixed IDs (never change them, or bought cases disappear from the profile):
-case `61afb620726b3782be0c8801`, trader offer `61afb620726b3782be0c8802`,
-grid `61afb620726b3782be0c8803`.
-
-### Settings
-
-`questcase.json` (next to the server DLL, restart the server after changes):
-
-| Key | Default | Meaning |
-|---|---|---|
-| `Breite` | 10 | grid width (cellsH), 1-20 |
-| `Hoehe` | 30 | grid height (cellsV), 1-100 - only ever grow it while items are inside |
-| `Haendler` | Therapist | trader id selling it |
-| `Stufe` | 1 | loyalty level |
-| `Preis` | 50000 | price in roubles |
-| `BeimHaendler` | true | false = not sold at all |
-
-F12 menu (BepInEx ConfigurationManager):
+### F12 menu
 
 | Section | Setting | Default | Meaning |
 |---|---|---|---|
@@ -101,17 +73,40 @@ F12 menu (BepInEx ConfigurationManager):
 | 3. Display | In-game message | on | what was packed, what is missing |
 | 5. Quest Case | Scrollable window | on | off = the game's full-height window |
 | 5. Quest Case | Visible rows | 10 | max. visible rows (also capped to screen height) |
-| 5. Quest Case | Rows per wheel notch | 2 | |
-| 5. Quest Case | Sort like the stash | on | |
-| 5. Quest Case | Clean up after raid | on | |
+| 5. Quest Case | Rows per wheel notch | 2 | rows per notch of the mouse wheel |
+| 5. Quest Case | Sort like the stash | on | the sort button works like in the stash |
+| 5. Quest Case | Clean up after raid | on | what no active quest needs goes back to the stash |
 
-### Removing the mod
+### Server: `questcase.json`
 
-Empty the Quest Case first. If the server mod is removed, SPT deletes the case
-from the profile on the next start (`removeModItemsFromProfile`) - **including
-everything inside it**.
+Next to the server DLL. Restart the server after changes.
 
-### Credits
+| Key | Default | Meaning |
+|---|---|---|
+| `Breite` | 10 | grid width (cellsH), 1-20 |
+| `Hoehe` | 30 | grid height (cellsV), 1-100 - only ever grow it while items are inside |
+| `Haendler` | Therapist | trader id selling it |
+| `Stufe` | 1 | loyalty level |
+| `Preis` | 50000 | price in roubles |
+| `BeimHaendler` | true | false = not sold at all |
+
+> **Before you remove the mod, empty the Quest Case.** If the server mod is removed, SPT deletes the case from the profile on the next start (`removeModItemsFromProfile`), **including everything inside it**.
+
+---
+
+## Technical details
+
+| Part | File | Goes to |
+|---|---|---|
+| Client plugin | `AufgabenGepaeck.dll` | `BepInEx/plugins/` |
+| Server mod (creates the item) | `AufgabenGepaeckServer.dll` + `questcase.json` | `SPT_Runtime/user/mods/AufgabenGepaeck/` |
+
+- **How the case is made:** the server mod clones the vanilla Ammunition case (2x2, its 3D model), gives it the new grid and adds it to the grid filters of **every** secure container, including containers added by other mods (done at server start and again on the first client request).
+- **Nothing in the database files is touched.** All changes happen in memory at runtime.
+- **The window keeps the game's own grid** (any item size, drag and drop, sorting button). It is only shown through a clipping frame that moves it.
+- **Fixed IDs** (never change them, or bought cases disappear from the profile): case `61afb620726b3782be0c8801`, trader offer `61afb620726b3782be0c8802`, grid `61afb620726b3782be0c8803`.
+
+## Credits
 
 The idea of a case in the secure container with a scrollable window comes from
 **Keymaster** by **LennoxP90** (MIT, "KM Case" / "KM Vault"). The code here is
